@@ -5,7 +5,7 @@
    - **Why:** Currently, jumping to a distant surah in presentation mode requires either reciting from memory or exiting full screen to use the passage picker below.
    - **How:** Add a lightweight modal popover triggered from a button in `.mushaf-controls` (or shortcut `G`) that reads the loaded surah metadata and calls `mushaf.lock(mushaf.index(surah, ayah))`.
    - **Status:** ⏳ Unimplemented
-   - **Reason Deferred:** Awaiting user prioritization; separate navigation feature outside the wake-lock scope.
+   - **Reason Deferred:** Awaiting user prioritization; separate navigation feature outside the CLI launcher scope.
 
 2. **Cross-Page 3-Line Continuity** — Priority 82% (High value) [Professionalism]
    - **What:** Show the last line of the previous page above line 1 and the first line of the next page below line 15 in 3-line focus mode.
@@ -21,12 +21,12 @@
    - **Status:** ⏳ Unimplemented
    - **Reason Deferred:** Awaiting user preference between authentic cream parchment on black versus fully inverted dark-on-dark calligraphy.
 
-4. **One-Command Linux Launcher (`dev:awake`)** — Priority 75% (High value) [Best practices]
-   - **What:** Add an npm script (e.g., `npm run dev:awake`) that wraps `vite` with `systemd-inhibit --what=idle:sleep` on Linux.
-   - **Why:** Guarantees Linux Cinnamon will never suspend or lock the laptop while the local Tilawa dev server is running, even if you switch browser tabs or use a browser that ignores Wake Lock.
-   - **How:** Add `"dev:awake": "systemd-inhibit --what=idle:sleep --why='Tilawa reading session' vite"` to `web/frontend/package.json` once your existing `package.json` edits are settled.
+4. **Linux Start Menu / Desktop App Launcher (`.desktop`)** — Priority 75% (High value) [Professionalism]
+   - **What:** Add an installable `.desktop` shortcut (or `./cli.sh install-desktop`) so Tilawa appears right in your Linux Mint application menu and can be pinned to the taskbar.
+   - **Why:** Lets you start or stop Tilawa with a single click from your desktop menu without opening a terminal at all.
+   - **How:** Write a `~/.local/share/applications/tilawa.desktop` entry pointing `Exec=` to `~/dev/tilawa/cli.sh start` (and an action for `cli.sh stop`) with `web/frontend/public/icon-192.png` as its icon.
    - **Status:** ⏳ Unimplemented
-   - **Reason Deferred:** Left `web/frontend/package.json` untouched because it already contains pre-existing local edits outside this change.
+   - **Reason Deferred:** User asked for a `cli.sh` terminal launcher; desktop launcher entry is an optional next step if they want zero-terminal GUI startup.
 
 5. **Configurable Line Window Size (1 / 3 / 5 Lines)** — Priority 74% (High value) [Professionalism]
    - **What:** Let the reader choose how many surrounding lines stay visible around the current line (for example 1, 3, or 5 lines) from the reading toolbar.
@@ -40,11 +40,11 @@
    - **Why:** Automatically catches WebGL shader regressions, CSS cascade conflicts, or HUD overlap before future edits ship.
    - **How:** Create a test spec in `web/frontend/e2e/` that drives the toolbar buttons and keyboard shortcuts and asserts viewport geometry, wake-lock state, and zero console errors.
    - **Status:** ⏳ Unimplemented
-   - **Reason Deferred:** Verified via headless Chromium runs and unit tests (`test/mushaf-focus.test.ts`, `test/wake-lock.test.ts`); permanent E2E spec awaits user preference on CI runtime budget.
+   - **Reason Deferred:** Verified via headless Chromium runs and unit tests; permanent E2E spec awaits user preference on CI runtime budget.
 
 7. **Disable Outbound Telemetry in Local Custom Runs** — Priority 60% (Nice to have) [Security]
    - **What:** Make local development and self-hosted runs disable SDK telemetry by default (controlled via an env var like `VITE_TILAWA_TELEMETRY=0`).
    - **Why:** Keeps your private local recitation setup strictly offline with zero unexpected background requests.
    - **How:** Update `loadTilawa()` in `web/frontend/src/main.ts` to pass `telemetry: false` when `import.meta.env.VITE_TILAWA_TELEMETRY === "0"` (or unconditionally in your personal fork).
    - **Status:** ⏳ Unimplemented
-   - **Reason Deferred:** Outside the wake-lock scope; straightforward opt-in if the user wants a strictly offline local build.
+   - **Reason Deferred:** Outside the CLI launcher scope; straightforward opt-in if the user wants a strictly offline local build.

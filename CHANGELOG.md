@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Added
+- **Interactive CLI launcher (`cli.sh`)**: Added an executable `cli.sh` at the repo root with an interactive menu and direct subcommands (`start`, `stop`, `restart`, `status`, `open [ar]`, `logs`, `setup`) that works from any directory, wraps the server in `systemd-inhibit` (`sleep:idle`) by default, opens the browser automatically, and stops the full process group cleanly.
 - **Always-on Screen Wake Lock & `Awake` toggle (`web/frontend`)**: Added `ScreenWakeController` (`src/lib/wake-lock.ts`) and an `Awake` / `مضاءة` toolbar toggle (enabled by default, with live green active indicator) that keeps the screen from sleeping or locking while reading, reciting, or presenting—re-acquiring automatically after tab switches, external releases, or user gestures.
 - **Calm matte black reading canvas (`web/frontend`)**: Replaced the bright cobalt blue hero/stage background and glow with a low-glare matte dark charcoal-black (`#0c0d10`) surface and warm neutral controls so attention stays on the Quran text.
 - **Presentation fullscreen mode (`web/frontend`)**: Added a `Full screen` / `ملء الشاشة` presentation toggle (shortcut `P`, exit with `Esc`) that hides all page chrome, expands the 3-line reading view to `100vw × 100svh`, keeps compact Start/Stop and zoom controls accessible with 3.5 s HUD auto-dimming, and acquires the Screen Wake Lock API so the display stays awake while reciting.
