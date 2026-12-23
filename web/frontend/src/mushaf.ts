@@ -69,6 +69,8 @@ export interface Mushaf {
   setViewMode(mode: ViewMode): void;
   /** Sets the user zoom multiplier (0.5–2.5; 1.0 fits the focused line width). */
   setZoom(zoom: number): void;
+  /** Enters or exits distraction-free presentation fullscreen mode. */
+  setPresent(on: boolean): void;
 }
 
 const PAGES = 604;
@@ -347,7 +349,12 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     root.setAttribute("aria-label", AR ? `مصحف مفتوح على الصفحتين ${arabicDigits(at)} و${arabicDigits(at + 1)}. استخدم الأسهم لتقليب الصفحات.` : `A mushaf open at pages ${at} and ${at + 1}. Use the arrow keys to turn the pages.`);
   }
 
+  // Match mobile/PWA browser chrome to the calm dark reading canvas.
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", "#0c0d10");
+
   // ------------------------------------------------------------------------------------------- Reading controls bar
+  const ICON_EXPAND = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>`;
+  const ICON_COMPRESS = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14h6v6M20 10h-6V4M14 10l7-7M10 14l-7 7"/></svg>`;
   const controls = document.createElement("div");
   controls.className = "mushaf-controls";
   controls.setAttribute("role", "toolbar");
@@ -368,6 +375,8 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
       <button type="button" data-line="prev" aria-label="${t("Previous line", "السطر السابق")}" title="${t("Previous line (↑)", "السطر السابق (↑)")}">↑</button>
       <button type="button" data-line="next" aria-label="${t("Next line", "السطر التالي")}" title="${t("Next line (↓)", "السطر التالي (↓)")}">↓</button>
     </div>
+    <span class="mushaf-sep" aria-hidden="true"></span>
+    <button type="button" data-present aria-pressed="false" aria-label="${t("Presentation fullscreen", "وضع العرض الكامل")}" title="${t("Presentation fullscreen (P)", "وضع العرض الكامل (P)")}">${ICON_EXPAND}<span class="mushaf-present-label">${t("Full screen", "ملء الشاشة")}</span></button>
   `;
   stage.append(controls);
   const btnFocus = controls.querySelector<HTMLButtonElement>('[data-mode="focus"]')!;
@@ -377,6 +386,64 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
   const btnZoomIn = controls.querySelector<HTMLButtonElement>('[data-zoom="in"]')!;
   const btnLinePrev = controls.querySelector<HTMLButtonElement>('[data-line="prev"]')!;
   const btnLineNext = controls.querySelector<HTMLButtonElement>('[data-line="next"]')!;
+  const btnPresent = controls.querySelector<HTMLButtonElement>("[data-present]")!;
+
+  let presenting = false;
+  let wakeLock: { release(): Promise<void> } | null = null;
+  let hudTimer = 0;
+
+  async function requestWakeLock() {
+    const wl = (navigator as Navigator & { wakeLock?: { request(t: "screen"): Promise<{ release(): Promise<void> }> } }).wakeLock;
+    if (!wl || wakeLock) return;
+    try { wakeLock = await wl.request("screen"); } catch {}
+  }
+  function releaseWakeLock() {
+    const lock = wakeLock;
+    wakeLock = null;
+    if (lock) void lock.release().catch(() => {});
+  }
+  function pokeHud() {
+    document.body.classList.remove("mushaf-hud-quiet");
+    clearTimeout(hudTimer);
+    if (!presenting) return;
+    hudTimer = window.setTimeout(() => {
+      if (presenting) document.body.classList.add("mushaf-hud-quiet");
+    }, 3500);
+  }
+  window.addEventListener("pointermove", () => { if (presenting) pokeHud(); }, { passive: true });
+  window.addEventListener("pointerdown", () => { if (presenting) pokeHud(); }, { passive: true });
+  document.addEventListener("visibilitychange", () => {
+    if (presenting && document.visibilityState === "visible") void requestWakeLock();
+    else if (document.visibilityState === "hidden") releaseWakeLock();
+  });
+
+  function setPresent(on: boolean) {
+    if (on === presenting) return;
+    presenting = on;
+    if (on && viewMode !== "focus") setViewMode("focus");
+    document.body.classList.toggle("mushaf-present", on);
+    if (on) {
+      pokeHud();
+      void requestWakeLock();
+      if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+        void document.documentElement.requestFullscreen().catch(() => {});
+      }
+    } else {
+      clearTimeout(hudTimer);
+      document.body.classList.remove("mushaf-hud-quiet");
+      releaseWakeLock();
+      if (document.fullscreenElement && document.exitFullscreen) {
+        void document.exitFullscreen().catch(() => {});
+      }
+    }
+    syncControls();
+    scheduleScaleRefresh();
+    wake();
+  }
+  document.addEventListener("fullscreenchange", () => {
+    // Pressing Esc exits native browser fullscreen: exit presentation mode in lockstep.
+    if (!document.fullscreenElement && presenting) setPresent(false);
+  });
 
   function syncControls() {
     const isFocus = viewMode === "focus";
@@ -385,6 +452,10 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     controls.dataset.mode = viewMode;
     btnFocus.setAttribute("aria-pressed", String(isFocus));
     btnBook.setAttribute("aria-pressed", String(!isFocus));
+    btnPresent.setAttribute("aria-pressed", String(presenting));
+    btnPresent.innerHTML = `${presenting ? ICON_COMPRESS : ICON_EXPAND}<span class="mushaf-present-label">${presenting ? t("Exit", "خروج") : t("Full screen", "ملء الشاشة")}</span>`;
+    btnPresent.setAttribute("aria-label", presenting ? t("Exit presentation fullscreen", "الخروج من وضع العرض الكامل") : t("Presentation fullscreen", "وضع العرض الكامل"));
+    btnPresent.title = presenting ? t("Exit full screen (Esc)", "الخروج من ملء الشاشة (Esc)") : t("Presentation full screen (P)", "وضع العرض الكامل (P)");
     const z = activeZoom();
     const pct = Math.round(z * 100);
     btnZoomVal.textContent = `${AR ? arabicDigits(pct) : pct}%`;
@@ -441,6 +512,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     else if (btn === btnZoomVal) { manualPanX = 0; setZoom(1); }
     else if (btn === btnLinePrev) stepLine(-1);
     else if (btn === btnLineNext) stepLine(1);
+    else if (btn === btnPresent) setPresent(!presenting);
   });
 
   // ------------------------------------------------------------------------------------------- Turning
@@ -776,7 +848,14 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     } else if ((e.key === "f" || e.key === "F") && !e.ctrlKey && !e.metaKey) {
       e.preventDefault();
       setViewMode(viewMode === "focus" ? "book" : "focus");
+    } else if ((e.key === "p" || e.key === "P") && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      setPresent(!presenting);
+    } else if (e.key === "Escape" && presenting) {
+      e.preventDefault();
+      setPresent(false);
     }
+    if (presenting) pokeHud();
   });
 
   // Hovering a word lights it faintly, and the book leans a little toward the pointer.
@@ -1129,6 +1208,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     reading(on) { readingOn = on; wake(); },
     setViewMode,
     setZoom,
+    setPresent,
   };
 
   syncControls();
