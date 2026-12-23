@@ -195,9 +195,9 @@ uniform sampler2D uFront, uBack, uDepth;
 uniform sampler2DShadow uShadow;
 uniform int uMode;
 uniform bool uShadows, uReceive;
-uniform float uMirror, uTexel, uRange, uWorldTexel;
-uniform vec3 uL, uEye;
-uniform vec2 uCover;
+uniform float uMirror, uTexel, uRange, uWorldTexel, uAlpha, uFocusMix;
+uniform vec3 uL, uEye, uFocusBand;
+uniform vec2 uCover, uFocusLine;
 out vec4 o;
 
 const vec2 DISK[16] = vec2[](vec2(-0.94,-0.40), vec2(0.95,-0.77), vec2(-0.09,-0.93), vec2(0.34,0.29), vec2(-0.92,0.46),
@@ -248,15 +248,31 @@ void main() {
     // Paper: front or back of the sheet, darker deep in the gutter.
     float uf = uMirror > 0.5 ? vUV.x : 1.0 - vUV.x;
     vec3 c = gl_FrontFacing ? texture(uFront, vec2(uf, vUV.y)).rgb : texture(uBack, vec2(1.0 - uf, vUV.y)).rgb;
-    float ao = mix(0.78, 1.0, smoothstep(0.0, 0.09, vUV.x));
+    float ao = mix(mix(0.78, 1.0, smoothstep(0.0, 0.09, vUV.x)), 1.0, uFocusMix);
     // Paper lets a little light through when it stands against the light.
-    float sheen = pow(max(dot(reflect(-uL, n), V), 0.0), 12.0) * 0.05;
-    o = vec4(c * light(n, sh) * ao + sheen, 1.0);
+    float sheen = pow(max(dot(reflect(-uL, n), V), 0.0), 12.0) * 0.05 * (1.0 - uFocusMix);
+    float lit = mix(light(n, sh), 1.0, uFocusMix * 0.85);
+    float alpha = uAlpha;
+    if (uFocusMix > 0.001) {
+      float topA = smoothstep(uFocusBand.x - uFocusBand.z, uFocusBand.x, vUV.y);
+      float botA = 1.0 - smoothstep(uFocusBand.y, uFocusBand.y + uFocusBand.z, vUV.y);
+      alpha *= mix(1.0, topA * botA, uFocusMix);
+      float distLine = abs(vUV.y - uFocusLine.x);
+      float isCur = 1.0 - smoothstep(uFocusLine.y * 0.85, uFocusLine.y * 1.25, distLine);
+      vec3 paper = vec3(0.961, 0.929, 0.851);
+      vec3 focused = mix(mix(c, paper, 0.24), c, isCur);
+      // Gentle warm lift on the active line's parchment background so the eye snaps to it from a distance.
+      float isPaper = smoothstep(0.82, 0.90, dot(c, vec3(0.3333)));
+      focused = mix(focused, vec3(0.992, 0.976, 0.935), isCur * 0.35 * isPaper);
+      c = mix(c, focused, uFocusMix);
+    }
+    vec3 rgb = c * lit * ao + sheen;
+    o = vec4(rgb * alpha, alpha);
   } else if (uMode == 1) {
     // The edges of the pages: fine lines, one a leaf.
     float lines = 0.5 + 0.5 * sin(vPos.z * 7.0 + noise(vPos.xy * 0.05) * 4.0);
     vec3 c = mix(vec3(0.93, 0.88, 0.76), vec3(0.80, 0.72, 0.55), lines * 0.45 + noise(vPos.xz * vec2(0.02, 2.0)) * 0.25);
-    o = vec4(c * light(n, sh), 1.0);
+    o = vec4(c * light(n, sh) * uAlpha, uAlpha);
   } else if (uMode == 2) {
     // The cover: cobalt cloth, with a gilt rule tooled near its edge.
     float grain = noise(vPos.xy * 1.3) * 0.5 + noise(vPos.xy * 0.18) * 0.5;
@@ -265,21 +281,21 @@ void main() {
     float rule = (1.0 - smoothstep(0.35, 0.9, abs(edge - 3.4))) * step(0.5, n.z);
     c = mix(c, vec3(0.80, 0.62, 0.28), rule);
     float spec = pow(max(dot(reflect(-uL, n), V), 0.0), 24.0) * (0.12 + rule * 0.6);
-    o = vec4(c * light(n, sh) + spec, 1.0);
+    o = vec4((c * light(n, sh) + spec) * uAlpha, uAlpha);
   } else if (uMode == 3) {
     // The ribbon: satin, with a swallowtail end.
     if (1.0 - vUV.y < 0.09 * (1.0 - abs(vUV.x * 2.0 - 1.0))) discard;
     float across = abs(vUV.x * 2.0 - 1.0);
     vec3 c = vec3(0.82, 0.38, 0.07) * (0.82 + 0.22 * (1.0 - across * across));
     float spec = pow(max(dot(reflect(-uL, n), V), 0.0), 30.0) * 0.35;
-    o = vec4(c * light(n, sh) + spec, 1.0);
+    o = vec4((c * light(n, sh) + spec) * uAlpha, uAlpha);
   } else {
     // The surface the book rests on is the stage itself: only shadow shows. The book's own is soft and falls away
     // from the light; a turning leaf's comes from the shadow map.
     vec2 q = vPos.xy - uL.xy / uL.z * 7.0;
     float d = max(abs(q.x) - uCover.x, abs(q.y) - uCover.y);
     float ground = (1.0 - smoothstep(-6.0, 32.0, d)) * 0.28 + (1.0 - smoothstep(-2.0, 8.0, d)) * 0.16;
-    float a = (1.0 - sh) * 0.2 + ground;
+    float a = ((1.0 - sh) * 0.2 + ground) * uAlpha;
     o = vec4(0.0, 0.01, 0.12, 1.0) * a;
   }
 }`;
@@ -288,6 +304,19 @@ void main() {
 /** A sheet to draw: `fresh` when its data changed since it was last drawn (else its buffer is drawn as it is). */
 export interface SheetDraw { data: Float32Array; fresh: boolean; mirror: boolean; front: WebGLTexture; back: WebGLTexture | null }
 export interface Camera { x: number; y: number; zoom: number; tilt: number; yaw: number }
+export interface FocusWindow {
+  /** 0 = normal book, 1 = focused 3-line reading strip. */
+  mix: number;
+  /** Active page side: 1 = right (mirror), -1 = left. */
+  side: 1 | -1;
+  /** Full-clarity band top, bottom and feather in page UV (0..1). */
+  top: number;
+  bot: number;
+  feather: number;
+  /** Active line vertical center and half-height in page UV (0..1). */
+  lineMid: number;
+  lineHalf: number;
+}
 
 export class BookGL {
   readonly gl: WebGL2RenderingContext;
@@ -317,15 +346,17 @@ export class BookGL {
   readonly L = (() => { const v = [-0.42, 0.52, 0.9], l = Math.hypot(...v); return v.map((x) => x / l); })();
 
   readonly canvas: HTMLCanvasElement;
+  readonly maxTextureSize: number;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
     const gl = canvas.getContext("webgl2", { antialias: true, alpha: true, premultipliedAlpha: true, powerPreference: "high-performance" });
     if (!gl) throw new Error("WebGL2 is not available");
     this.gl = gl;
+    this.maxTextureSize = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)) || 4096;
     this.prog = this.program(VS, FS);
     this.depthProg = this.program(VS, FS_DEPTH);
-    for (const n of ["uVP", "uLight", "uFront", "uBack", "uDepth", "uShadow", "uShadows", "uReceive", "uMode", "uMirror", "uTexel", "uRange", "uWorldTexel", "uL", "uEye", "uCover"]) this.u[n] = gl.getUniformLocation(this.prog, n);
+    for (const n of ["uVP", "uLight", "uFront", "uBack", "uDepth", "uShadow", "uShadows", "uReceive", "uMode", "uMirror", "uTexel", "uRange", "uWorldTexel", "uAlpha", "uFocusMix", "uFocusBand", "uFocusLine", "uL", "uEye", "uCover"]) this.u[n] = gl.getUniformLocation(this.prog, n);
     for (const n of ["uVP", "uLight"]) this.du[n] = gl.getUniformLocation(this.depthProg, n);
     const idx: number[] = [];
     for (let j = 0; j < NY; j++)
@@ -449,7 +480,7 @@ export class BookGL {
     return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
   }
 
-  render(cam: Camera, sheets: SheetDraw[], TL: number, TR: number) {
+  render(cam: Camera, sheets: SheetDraw[], TL: number, TR: number, focus?: FocusWindow) {
     const gl = this.gl, pw = this.pw, ph = this.ph;
     const margin = Math.max(6, pw * 0.018), cover = Math.max(4, pw * 0.012);
     const eye = this.camera(cam);
@@ -537,21 +568,52 @@ export class BookGL {
     gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, this.shadowColor); gl.bindSampler(3, this.rawSampler);
     gl.uniform1i(this.u.uFront, 0); gl.uniform1i(this.u.uBack, 1); gl.uniform1i(this.u.uShadow, 2); gl.uniform1i(this.u.uDepth, 3);
 
-    // The shadow on the stage first, blended, without writing depth.
-    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
-    gl.uniform1i(this.u.uMode, 4);
-    bind(ground); draw(ground);
-    gl.disable(gl.BLEND); gl.depthMask(true);
-    // Nearest first, so the depth test spares the pages a leaf covers. Leaves move too fast to need shadows on them.
     const leaves = meshes.slice(6);
-    for (const m of [...leaves.reverse(), ...meshes.slice(0, 6).reverse()]) {
+    const fMix = focus && focus.mix > 0.001 ? Math.min(1, focus.mix) : 0;
+    const isActiveSheet = (m: Mesh) =>
+      fMix > 0 && m.mode === 0 && !leaves.includes(m) && (focus!.side > 0 ? !!m.mirror : !m.mirror);
+
+    // The shadow on the stage first, blended, without writing depth (fades out in 3-line focus mode).
+    const restAlpha = 1 - fMix;
+    gl.uniform3f(this.u.uFocusBand, focus?.top ?? 0, focus?.bot ?? 1, focus?.feather ?? 0.05);
+    gl.uniform2f(this.u.uFocusLine, focus?.lineMid ?? 0.5, focus?.lineHalf ?? 0.03);
+
+    if (restAlpha > 0.005) {
+      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
+      gl.uniform1f(this.u.uAlpha, restAlpha);
+      gl.uniform1f(this.u.uFocusMix, 0);
+      gl.uniform1i(this.u.uMode, 4);
+      bind(ground); draw(ground);
+    }
+
+    const drawMesh = (m: Mesh, alpha: number, focusMix: number) => {
       gl.uniform1i(this.u.uReceive, leaves.includes(m) ? 0 : 1);
       gl.uniform1i(this.u.uMode, m.mode);
       gl.uniform1f(this.u.uMirror, m.mirror ? 1 : 0);
+      gl.uniform1f(this.u.uAlpha, alpha);
+      gl.uniform1f(this.u.uFocusMix, focusMix);
       gl.frontFace(m.mirror ? gl.CW : gl.CCW);
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, m.front ?? this.blank);
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, m.back ?? this.blank);
       bind(m); draw(m);
+    };
+
+    if (fMix === 0) {
+      gl.disable(gl.BLEND); gl.depthMask(true);
+      // Nearest first, so the depth test spares the pages a leaf covers. Leaves move too fast to need shadows on them.
+      for (const m of [...leaves.reverse(), ...meshes.slice(0, 6).reverse()]) drawMesh(m, 1, 0);
+    } else {
+      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      // Background parts (cover, blocks, ribbon, facing page) fade away smoothly as focus engages.
+      if (restAlpha > 0.005) {
+        gl.depthMask(true);
+        for (const m of meshes.slice(0, 6)) if (!isActiveSheet(m)) drawMesh(m, restAlpha, 0);
+      }
+      // Active focused page (and any turning leaves) blended cleanly with feathered top/bottom edges.
+      gl.depthMask(false);
+      for (const m of meshes.slice(4, 6)) if (isActiveSheet(m)) drawMesh(m, 1, fMix);
+      for (const m of leaves) drawMesh(m, restAlpha > 0.005 ? Math.max(restAlpha, 0.85) : 1, 0);
+      gl.depthMask(true);
     }
     void this.dpr;
   }

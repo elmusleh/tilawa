@@ -13,9 +13,20 @@
 
 import "./mushaf.css";
 import { fetchFieldData } from "./field";
-import { AR } from "./i18n";
+import { AR, t } from "./i18n";
 import { ayahKey, splitDisplayWords, type QuranText } from "./lib/quran-words";
-import { BookGL, gutter, sheet, FLAT, NX, NY, type Pose, type SheetDraw } from "./mushaf/gl";
+import {
+  computeFocusBand,
+  computeFocusCamera,
+  computeTextureScale,
+  defaultLineIndex,
+  findLineIndex,
+  MAX_ZOOM,
+  MIN_ZOOM,
+  stepZoomLevel,
+  type ViewMode,
+} from "./mushaf/focus";
+import { BookGL, gutter, sheet, FLAT, NX, NY, type FocusWindow, type Pose, type SheetDraw } from "./mushaf/gl";
 import { arabicDigits, blank as paper, FONT, inkPage, layoutPage, measureWords, PageArt, PH, PW, type Ayah, type Lights } from "./mushaf/page";
 import { OPENING } from "./mushaf/opening";
 import type { PageRequest } from "./mushaf/pages.worker";
@@ -54,6 +65,10 @@ export interface Mushaf {
   onUser: (() => void) | null;
   /** A take is under way: on a wide stage the camera comes in on the page being read and follows its lines. */
   reading(on: boolean): void;
+  /** Switches between 3-line focus view and the full open book. */
+  setViewMode(mode: ViewMode): void;
+  /** Sets the user zoom multiplier (0.5–2.5; 1.0 fits the focused line width). */
+  setZoom(zoom: number): void;
 }
 
 const PAGES = 604;
@@ -157,6 +172,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
   type Art = { art: PageArt; tex: WebGLTexture | null; drawn: number; moving: boolean; used: number };
   const arts = new Map<string, Art>();
   let scale = 0;
+  let cacheCap = 16;
   let now = performance.now();
 
   const keyOf = (p: number, lo: boolean) => `${p}:${lo ? "lo" : "hi"}`;
@@ -167,9 +183,9 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     arts.set(key, a);
     return a;
   }
-  /** At the end of a frame, the pages least recently shown go, beyond 20 (12 on a phone, whose pages are set larger). */
+  /** At the end of a frame, the pages least recently shown go, keeping texture memory bounded at high zoom. */
   function trim() {
-    const cap = wide ? 20 : 12;
+    const cap = Math.min(cacheCap, wide ? 20 : 12);
     if (arts.size <= cap) return;
     const old = [...arts.entries()].filter(([, v]) => v.used < now).sort((x, y) => x[1].used - y[1].used);
     for (const [k, v] of old.slice(0, arts.size - cap)) { if (v.tex) book.drop(v.tex); v.art.close(); arts.delete(k); }
@@ -274,8 +290,36 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
   let TL = 0, TR = 0; // displayed block thickness
   const cam = { x: 0, y: 0, zoom: 1, tilt: 0.14, yaw: 0 };
   let readingOn = false;
+
+  // Reading view preferences: 3-line focus (1 line before + current + 1 line after) and user zoom multiplier.
+  const PREF_MODE = "tilawa:mushaf-mode";
+  const PREF_ZOOM = "tilawa:mushaf-zoom";
+  const loadMode = (): ViewMode => {
+    try { return localStorage.getItem(PREF_MODE) === "book" ? "book" : "focus"; } catch { return "focus"; }
+  };
+  const loadZoom = (): number => {
+    try {
+      const v = Number(localStorage.getItem(PREF_ZOOM));
+      return Number.isFinite(v) && v >= MIN_ZOOM && v <= MAX_ZOOM ? v : 1;
+    } catch { return 1; }
+  };
+  let viewMode: ViewMode = loadMode();
+  let focusZoom = loadZoom();
+  let bookZoom = 1;
+  const activeZoom = () => (viewMode === "focus" ? focusZoom : bookZoom);
+  let lockedAyah: string | null = null;
+  let manualLine: number | null = null;
+  let manualOverride = false;
+  let manualPanX = 0;
+  let lastMaxPanX = 0;
+  let focusMix = viewMode === "focus" ? 1 : 0;
+  const focusBandAnim = { top: 0.1, bot: 0.3, feather: 0.025, lineMid: 0.2, lineHalf: 0.026, ready: false, page: 0 };
+
   /** On a phone, reading in close: the text block (776 of the page's 1000 wide) fills the screen's width. */
   const closeZoom = () => (W - 28) / (pw * 0.776);
+  const activePage = () => (focus === "r" ? baseR : baseL);
+  const activeLayout = () =>
+    arts.get(keyOf(activePage(), false))?.art.lay ?? arts.get(keyOf(activePage(), true))?.art.lay ?? null;
   /** Where the reciter is on the page, if it's set. */
   const currentWord = () => {
     const k = lights.current;
@@ -283,15 +327,121 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     const [s, a] = k.split(":").map(Number);
     return arts.get(keyOf(pageOf(index(s, a)), false))?.art.lay.words.get(k) ?? null;
   };
-  let pan: { base: number; dx: number } | null = null;
+  let pan: { base: number; dx: number; mode: "page" | "line" } | null = null;
   let pointer: { x: number; y: number } | null = null;
 
   const norm = (p: number) => { p = clamp(p, 1, last()); return p - ((p + 1) % 2); };
   const thickness = (pagesOnSide: number) => Math.max(1.5, (pagesOnSide / PAGES) * pw * 0.065);
 
   function edges() {
+    if (viewMode === "focus") {
+      const p = activePage();
+      root.setAttribute(
+        "aria-label",
+        AR
+          ? `تركيز القراءة على صفحة ${arabicDigits(p)}. استخدم السهمين للأعلى والأسفل للتنقل بين الأسطر، واليمين واليسار لتقليب الصفحات، و+ و- للتكبير.`
+          : `Focused 3-line reading view on page ${p}. Use Up and Down arrows to move by line, Left and Right to turn pages, and + or - to zoom.`,
+      );
+      return;
+    }
     root.setAttribute("aria-label", AR ? `مصحف مفتوح على الصفحتين ${arabicDigits(at)} و${arabicDigits(at + 1)}. استخدم الأسهم لتقليب الصفحات.` : `A mushaf open at pages ${at} and ${at + 1}. Use the arrow keys to turn the pages.`);
   }
+
+  // ------------------------------------------------------------------------------------------- Reading controls bar
+  const controls = document.createElement("div");
+  controls.className = "mushaf-controls";
+  controls.setAttribute("role", "toolbar");
+  controls.setAttribute("aria-label", t("Reading view controls", "خيارات عرض القراءة"));
+  controls.innerHTML = `
+    <div class="mushaf-seg" role="group" aria-label="${t("Reading view", "وضع العرض")}">
+      <button type="button" data-mode="focus" aria-pressed="true">${t("3-line focus", "تركيز ٣ أسطر")}</button>
+      <button type="button" data-mode="book" aria-pressed="false">${t("Full book", "المصحف كاملًا")}</button>
+    </div>
+    <span class="mushaf-sep" aria-hidden="true"></span>
+    <div class="mushaf-group" role="group" aria-label="${t("Zoom", "التكبير")}">
+      <button type="button" data-zoom="out" aria-label="${t("Zoom out", "تصغير")}" title="${t("Zoom out (-)", "تصغير (-)")}">−</button>
+      <button type="button" data-zoom="reset" class="mushaf-zoom-val" aria-label="${t("Reset zoom", "إعادة التكبير")}" title="${t("Reset zoom (0)", "إعادة التكبير (0)")}">100%</button>
+      <button type="button" data-zoom="in" aria-label="${t("Zoom in", "تكبير")}" title="${t("Zoom in (+)", "تكبير (+)")}">+</button>
+    </div>
+    <span class="mushaf-sep mushaf-line-only" aria-hidden="true"></span>
+    <div class="mushaf-group mushaf-line-only" role="group" aria-label="${t("Move by line", "التنقل بالأسطر")}">
+      <button type="button" data-line="prev" aria-label="${t("Previous line", "السطر السابق")}" title="${t("Previous line (↑)", "السطر السابق (↑)")}">↑</button>
+      <button type="button" data-line="next" aria-label="${t("Next line", "السطر التالي")}" title="${t("Next line (↓)", "السطر التالي (↓)")}">↓</button>
+    </div>
+  `;
+  stage.append(controls);
+  const btnFocus = controls.querySelector<HTMLButtonElement>('[data-mode="focus"]')!;
+  const btnBook = controls.querySelector<HTMLButtonElement>('[data-mode="book"]')!;
+  const btnZoomOut = controls.querySelector<HTMLButtonElement>('[data-zoom="out"]')!;
+  const btnZoomVal = controls.querySelector<HTMLButtonElement>('[data-zoom="reset"]')!;
+  const btnZoomIn = controls.querySelector<HTMLButtonElement>('[data-zoom="in"]')!;
+  const btnLinePrev = controls.querySelector<HTMLButtonElement>('[data-line="prev"]')!;
+  const btnLineNext = controls.querySelector<HTMLButtonElement>('[data-line="next"]')!;
+
+  function syncControls() {
+    const isFocus = viewMode === "focus";
+    document.body.classList.toggle("mushaf-focus", isFocus);
+    root.classList.toggle("focus-mode", isFocus);
+    controls.dataset.mode = viewMode;
+    btnFocus.setAttribute("aria-pressed", String(isFocus));
+    btnBook.setAttribute("aria-pressed", String(!isFocus));
+    const z = activeZoom();
+    const pct = Math.round(z * 100);
+    btnZoomVal.textContent = `${AR ? arabicDigits(pct) : pct}%`;
+    btnZoomOut.disabled = z <= MIN_ZOOM + 0.005;
+    btnZoomIn.disabled = z >= MAX_ZOOM - 0.005;
+    edges();
+  }
+
+  let scaleTimer = 0;
+  function scheduleScaleRefresh() {
+    clearTimeout(scaleTimer);
+    scaleTimer = window.setTimeout(() => {
+      if (!W || !H) return;
+      refreshTextureScale();
+      wake();
+    }, 220);
+  }
+
+  function setViewMode(next: ViewMode) {
+    if (next === viewMode) return;
+    viewMode = next;
+    // Switching to Full book resets bookZoom to 100% so the full open two-page spread is shown immediately.
+    if (next === "book") bookZoom = 1;
+    manualPanX = 0;
+    try { localStorage.setItem(PREF_MODE, viewMode); } catch {}
+    syncControls();
+    // Mode change may expand/contract the stage grid in CSS: wait a tick for layout, then refresh scale.
+    scheduleScaleRefresh();
+    wake();
+  }
+
+  function setZoom(next: number) {
+    const clamped = Math.round(clamp(next, MIN_ZOOM, MAX_ZOOM) * 100) / 100;
+    if (Math.abs(clamped - activeZoom()) < 0.001) return;
+    if (viewMode === "focus") {
+      focusZoom = clamped;
+      try { localStorage.setItem(PREF_ZOOM, String(focusZoom)); } catch {}
+    } else {
+      bookZoom = clamped;
+    }
+    if (clamped <= 1.01) manualPanX = 0;
+    syncControls();
+    scheduleScaleRefresh();
+    wake();
+  }
+
+  controls.addEventListener("click", (e) => {
+    const btn = (e.target as HTMLElement).closest("button");
+    if (!btn) return;
+    if (btn === btnFocus) setViewMode("focus");
+    else if (btn === btnBook) setViewMode("book");
+    else if (btn === btnZoomIn) setZoom(stepZoomLevel(activeZoom(), 1));
+    else if (btn === btnZoomOut) setZoom(stepZoomLevel(activeZoom(), -1));
+    else if (btn === btnZoomVal) { manualPanX = 0; setZoom(1); }
+    else if (btn === btnLinePrev) stepLine(-1);
+    else if (btn === btnLineNext) stepLine(1);
+  });
 
   // ------------------------------------------------------------------------------------------- Turning
   /** One leaf turning from spread `from` to spread `to`. Forward, the left page turns over to the right. */
@@ -396,18 +546,48 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     const w = waiters; waiters = []; w.forEach((r) => r());
   }
 
-  /** A step as the reader means it: on a phone, to the facing page first, then over the leaf. */
-  function step(dir: 1 | -1) {
+  /** A step as the reader means it: on a phone or in 3-line focus, to the facing page first, then over the leaf. */
+  function step(dir: 1 | -1, landAtBottom = false) {
     api.onUser?.();
-    if (!wide) {
-      if (dir > 0 && focus === "r") return void ((focus = "l"), wake());
-      if (dir < 0 && focus === "l") return void ((focus = "r"), wake());
+    manualPanX = 0;
+    manualOverride = true;
+    manualLine = landAtBottom ? 999 : null;
+    focusBandAnim.ready = false;
+    if (!wide || viewMode === "focus") {
+      if (dir > 0 && focus === "r" && at + 1 <= last()) { focus = "l"; edges(); wake(); return; }
+      if (dir < 0 && focus === "l") { focus = "r"; edges(); wake(); return; }
       const to = at + dir * 2;
       if (to < 1 || to > last()) return;
       focus = dir > 0 ? "r" : "l";
+      edges();
       return void seek(to);
     }
     void seek((running ? goal : at) + dir * 2);
+  }
+
+  /** Steps the 3-line reading focus up or down by one line, crossing page boundaries seamlessly. */
+  function stepLine(delta: 1 | -1) {
+    if (viewMode !== "focus") setViewMode("focus");
+    const p = activePage();
+    const lay = activeLayout() ?? art(p, false).art.lay;
+    // Resolve the current line BEFORE onUser() (which may pause the idle example and call survey()).
+    const cur = findLineIndex(
+      lay,
+      manualOverride || turnedFor ? null : lights.current,
+      manualOverride ? null : lockedAyah,
+      manualLine ?? defaultLineIndex(lay),
+    );
+    api.onUser?.();
+    const next = cur + delta;
+    manualPanX = 0;
+    if (next >= 0 && next < lay.lines.length) {
+      manualOverride = true;
+      manualLine = next;
+      wake();
+      return;
+    }
+    if (delta > 0 && p < last()) step(1, false);
+    else if (delta < 0 && p > 1) step(-1, true);
   }
 
   // ------------------------------------------------------------------------------------------- The reader's hands
@@ -427,13 +607,35 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     return mirror ? x : -x;
   }
 
+  // Two-finger pinch zoom on touch screens.
+  const activeTouches = new Map<number, { x: number; y: number }>();
+  let pinch: { dist: number; zoom: number } | null = null;
+
   root.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "touch") {
+      activeTouches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (activeTouches.size === 2) {
+        const pts = [...activeTouches.values()];
+        pinch = { dist: Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y), zoom: activeZoom() };
+        press = null; pan = null;
+        return;
+      }
+    }
     if (e.button > 0 || leaves.length || running || press) return;
     const [x, y] = local(e);
     press = { x: e.clientX, y: e.clientY, id: e.pointerId, t: performance.now(), world: book.unproject(x, y, pageZ()) };
     lastX = e.clientX; lastT = press.t; speed = 0;
   });
   root.addEventListener("pointermove", (e) => {
+    if (e.pointerType === "touch" && activeTouches.has(e.pointerId)) {
+      activeTouches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pinch && activeTouches.size === 2) {
+        const pts = [...activeTouches.values()];
+        const d = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        if (pinch.dist > 10) setZoom(pinch.zoom * (d / pinch.dist));
+        return;
+      }
+    }
     const [x, y] = local(e);
     // A press let go off the canvas (no pointerup here) is over.
     if (press && press.id === e.pointerId && e.pointerType === "mouse" && !e.buttons && !held && !pan) press = null;
@@ -444,10 +646,17 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     if (!held && !pan) {
       if (Math.abs(dx) < 8 || Math.abs(dx) < Math.abs(e.clientY - press.y)) return;
       if (running || leaves.length) return void (press = null); // the book is turning on its own
-      const dir: 1 | -1 = dx > 0 ? 1 : -1;
       root.setPointerCapture(press.id);
+      if (viewMode === "focus" && lastMaxPanX > 1) {
+        pan = { base: manualPanX, dx: 0, mode: "line" };
+        return;
+      }
+      const dir: 1 | -1 = dx > 0 ? 1 : -1;
       api.onUser?.();
-      if (!wide && ((dir > 0 && focus === "r") || (dir < 0 && focus === "l"))) { pan = { base: cam.x, dx: 0 }; return; }
+      if ((!wide || viewMode === "focus") && ((dir > 0 && focus === "r") || (dir < 0 && focus === "l"))) {
+        pan = { base: cam.x, dx: 0, mode: "page" };
+        return;
+      }
       const to = at + dir * 2;
       if (to < 1 || to > last()) return;
       heldDir = dir;
@@ -457,7 +666,12 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
       held.held = { u: 0, bend: 0, weight: (yn) => 0.5 + 0.9 * Math.exp(-((yn - grab.yn) ** 2) / 0.09) };
       held.launch(); held.launched = true;
     }
-    if (pan) { pan.dx = dx; wake(); return; }
+    if (pan) {
+      pan.dx = dx;
+      if (pan.mode === "line") manualPanX = clamp(pan.base - dx / cam.zoom, -lastMaxPanX, lastMaxPanX);
+      wake();
+      return;
+    }
     if (held?.held) {
       // The grabbed point stays under the finger: solve the turn for it.
       const [wx] = book.unproject(x, y, pageZ());
@@ -473,12 +687,22 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     }
   });
   const release = (e: PointerEvent) => {
+    if (e.pointerType === "touch") {
+      activeTouches.delete(e.pointerId);
+      if (activeTouches.size < 2) pinch = null;
+    }
     const p = press;
     if (!p || e.pointerId !== p.id) return;
     press = null;
     if (pan) {
-      const moved = pan.dx / (pw * cam.zoom), flick = Math.abs(speed) > 0.45;
-      if (Math.abs(moved) > 0.22 || flick) focus = focus === "r" ? "l" : "r";
+      if (pan.mode === "page") {
+        const moved = pan.dx / (pw * cam.zoom), flick = Math.abs(speed) > 0.45;
+        if (Math.abs(moved) > 0.22 || flick) {
+          focus = focus === "r" ? "l" : "r";
+          manualLine = null; manualOverride = true; focusBandAnim.ready = false;
+          edges();
+        }
+      }
       pan = null;
       return wake();
     }
@@ -492,20 +716,67 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
         // Put back: the page under it shows again when it lands back.
         const back = heldDir > 0 ? at + 1 : at;
         l.land = () => { if (heldDir > 0) baseL = back; else baseR = back; head = at; };
-      } else if (!wide) focus = heldDir > 0 ? "r" : "l";
+      } else if (!wide || viewMode === "focus") {
+        focus = heldDir > 0 ? "r" : "l";
+        manualLine = null; manualOverride = true; focusBandAnim.ready = false;
+      }
       return wake();
     }
-    // A tap: on a wide stage the left page turns forward and the right back; on a phone, the side of the screen.
+    // A tap: in 3-line focus, top/bottom steps lines and outer edges turn pages; in book view, left turns forward and right back.
     if (Math.hypot(e.clientX - p.x, e.clientY - p.y) > 8 || e.type === "pointercancel") return;
-    const [x] = local(e);
+    const [x, y] = local(e);
+    if (viewMode === "focus") {
+      const boxY = y - lift;
+      if (boxY < H * 0.34) return stepLine(-1);
+      if (boxY > H * 0.66) return stepLine(1);
+      if (x < W * 0.22) return step(1);
+      if (x > W * 0.78) return step(-1);
+      return;
+    }
     step(wide ? (p.world[0] < 0 ? 1 : -1) : x < W / 2 ? 1 : -1);
   };
   root.addEventListener("pointerup", release);
   root.addEventListener("pointercancel", release);
+  root.addEventListener("wheel", (e) => {
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      setZoom(activeZoom() * Math.exp(-e.deltaY * 0.0025));
+      return;
+    }
+    if (e.shiftKey && viewMode === "focus" && Math.abs(e.deltaY) > 2) {
+      e.preventDefault();
+      stepLine(e.deltaY > 0 ? 1 : -1);
+    }
+  }, { passive: false });
   root.addEventListener("keydown", (e) => {
-    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-    e.preventDefault();
-    step(e.key === "ArrowLeft" ? 1 : -1); // Arabic reads right to left: the next page is to the left
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      e.preventDefault();
+      step(e.key === "ArrowLeft" ? 1 : -1); // Arabic reads right to left: the next page is to the left
+    } else if ((e.key === "ArrowUp" || e.key === "ArrowDown") && viewMode === "focus") {
+      e.preventDefault();
+      stepLine(e.key === "ArrowDown" ? 1 : -1);
+    }
+  });
+  window.addEventListener("keydown", (e) => {
+    const target = e.target as HTMLElement | null;
+    if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) return;
+    if (e.altKey) return;
+    const insideMushaf = target === root || controls.contains(target);
+    if ((e.ctrlKey || e.metaKey) && !insideMushaf) return;
+    if (e.key === "+" || e.key === "=") {
+      e.preventDefault();
+      setZoom(stepZoomLevel(activeZoom(), 1));
+    } else if (e.key === "-" || e.key === "_") {
+      e.preventDefault();
+      setZoom(stepZoomLevel(activeZoom(), -1));
+    } else if (e.key === "0") {
+      e.preventDefault();
+      manualPanX = 0;
+      setZoom(1);
+    } else if ((e.key === "f" || e.key === "F") && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      setViewMode(viewMode === "focus" ? "book" : "focus");
+    }
   });
 
   // Hovering a word lights it faintly, and the book leans a little toward the pointer.
@@ -516,7 +787,8 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     if (!leaves.length) {
       const [wx, wy] = book.unproject(x, y, pageZ() * 0.7);
       const p = wx < 0 ? baseL : baseR, ux = (wx < 0 ? 1 + wx / pw : wx / pw) * PW, uy = ((ph / 2 - wy) / ph) * PH;
-      const a = arts.get(`${p}:hi`);
+      const inFocusStrip = focusMix <= 0.5 || (p === activePage() && uy / PH >= focusBandAnim.top - focusBandAnim.feather && uy / PH <= focusBandAnim.bot + focusBandAnim.feather);
+      const a = inFocusStrip ? arts.get(`${p}:hi`) : undefined;
       if (a && Math.abs(wx) <= pw) for (const w of a.art.lay.words.values()) if (!w.end && ux >= w.x0 && ux <= w.x1 && Math.abs(uy - (w.y - a.art.lay.f * 0.2)) < a.art.lay.f * 0.75) { found = w.k; break; }
     }
     root.style.cursor = found ? "pointer" : "";
@@ -524,6 +796,25 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     wake();
   }
   root.addEventListener("pointerleave", () => { pointer = null; if (lights.hover) { lights.hover = null; version++; } wake(); });
+
+  function refreshTextureScale() {
+    const dpr = Math.min(devicePixelRatio || 1, 2);
+    const z = activeZoom();
+    let targetZoom = (wide ? 1.45 : closeZoom()) * z;
+    if (viewMode === "focus") {
+      const band = computeFocusBand(activeLayout(), manualLine ?? 0);
+      targetZoom = computeFocusCamera({ W, H, pw, ph, side: focus, band, userZoom: focusZoom, word: null }).zoom;
+    }
+    const { scale: next, cacheCap: cap } = computeTextureScale(pw, dpr, targetZoom, book.maxTextureSize);
+    cacheCap = cap;
+    if (next > scale * 1.12 || next < scale * 0.72) {
+      scale = next;
+      forget(false);
+      // The bare paper at both sizes, before a riffle needs it.
+      if (pool.length) for (const { worker } of pool) worker.postMessage({ warm: [scale, scale * 0.42] });
+      else idle(() => { paper(scale, false); paper(scale * 0.42, false); });
+    }
+  }
 
   // ------------------------------------------------------------------------------------------- Size
   function layout() {
@@ -539,12 +830,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     lift = Math.round(Math.min(pw * 0.6, 300));
     root.style.setProperty("--lift", `${lift}px`);
     book.resize(W, H + lift, dpr);
-    // Sharp enough for the reading camera's zoom. Small changes in size keep the pages already set.
-    const next = clamp((pw * dpr * 1.12 * (wide ? 1.45 : closeZoom())) / PW, 0.45, 1.3);
-    if (next > scale * 1.1 || next < scale * 0.75) { scale = next; forget(false); }
-    // The bare paper at both sizes, before a riffle needs it.
-    if (pool.length) for (const { worker } of pool) worker.postMessage({ warm: [scale, scale * 0.42] });
-    else idle(() => { paper(scale, false); paper(scale * 0.42, false); });
+    refreshTextureScale();
     TL = thickness(PAGES - at); TR = thickness(at);
     wake();
   }
@@ -607,39 +893,103 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     }
     if (queue.length) busy = true;
 
-    // The camera: frames the spread (or, on a phone, one page of it); pulls back to watch a search.
+    // The camera: either 3-line focused reading view, or the open two-page book.
     const searching = mode === "search" || overview;
-    let tx = 0, zoom = 1;
-    if (!wide) {
-      if (searching) zoom = Math.min(1, (W - 20) / (2 * pw + pw * 0.08));
-      else tx = focus === "r" ? pw / 2 : -pw / 2;
-      if (held?.held) tx = (heldDir > 0 ? -1 : 1) * (pw / 2) * (1 - 2 * held.held.u);
-    } else if (searching) zoom = 0.93;
-    let ty = 0;
-    // Reading: in on the page being read, its current line kept in view. A wide stage leans in for a take; a phone
-    // comes in whenever words are being followed (the example too), so the lines are large enough to read.
-    // Turned on at a page's last word: the new page is read from its top, not where that word sat.
+    const turning = leaves.length > 0;
+    let tx = 0, ty = 0, zoom = 1;
+    let tilt = (wide ? 0.22 : 0.12) + (searching ? 0.09 : 0) + (pointer ? pointer.y * 0.04 : 0);
+    let yaw = pointer ? pointer.x * -0.05 : 0;
+    let targetFocusMix = 0;
     const w = turnedFor ? null : currentWord();
-    const leaning = !searching && !leaves.length && (wide ? readingOn : !!w || !!turnedFor);
-    if (leaning) {
-      // Wide: as large as the stage allows. Phone: line by line across the screen, the current one a little above
-      // the middle, so more of what comes next shows than of what went before.
-      zoom = wide ? Math.max(1, Math.min(1.6, (1.32 * H) / ph, (0.7 * W) / pw)) : closeZoom();
-      tx = focus === "r" ? pw / 2 : -pw / 2;
-      const room = Math.max(0, ph / 2 + 28 - H / (2 * zoom));
-      ty = w ? clamp(ph / 2 - (w.y / PH) * ph - (wide ? 0 : (0.12 * H) / zoom), -room, room) : room;
+    const focusedNow = viewMode === "focus" && !searching && !turning;
+    let leaning = false;
+    lastMaxPanX = 0;
+
+    if (focusedNow) {
+      const p = activePage();
+      const lay = activeLayout();
+      const wordOnPage = w && lay?.words.has(w.k) ? w : null;
+      const lineIdx = findLineIndex(
+        lay,
+        manualOverride ? null : wordOnPage?.k ?? null,
+        manualOverride ? null : lockedAyah,
+        manualLine ?? defaultLineIndex(lay),
+      );
+      if (!manualOverride && (wordOnPage || lockedAyah)) manualLine = lineIdx;
+      const band = computeFocusBand(lay, lineIdx);
+      const fc = computeFocusCamera({
+        W,
+        H,
+        pw,
+        ph,
+        side: focus,
+        band,
+        userZoom: focusZoom,
+        word: manualOverride ? null : wordOnPage,
+        manualPanX: manualOverride || !wordOnPage ? manualPanX : undefined,
+      });
+      zoom = fc.zoom;
+      tx = fc.tx;
+      ty = fc.ty;
+      lastMaxPanX = fc.maxPanX;
+      tilt = 0;
+      yaw = 0;
+      targetFocusMix = 1;
+      leaning = true;
+      const kBand = reduced || !focusBandAnim.ready || focusBandAnim.page !== p ? 1 : 1 - Math.exp(-dt / 180);
+      focusBandAnim.top += (band.uvTop - focusBandAnim.top) * kBand;
+      focusBandAnim.bot += (band.uvBot - focusBandAnim.bot) * kBand;
+      focusBandAnim.feather += (band.uvFeather - focusBandAnim.feather) * kBand;
+      focusBandAnim.lineMid += (band.uvLineMid - focusBandAnim.lineMid) * kBand;
+      focusBandAnim.lineHalf += (band.uvLineHalf - focusBandAnim.lineHalf) * kBand;
+      if (lay) {
+        focusBandAnim.ready = true;
+        focusBandAnim.page = p;
+      }
+      if (
+        Math.abs(band.uvTop - focusBandAnim.top) > 0.0005 ||
+        Math.abs(band.uvBot - focusBandAnim.bot) > 0.0005 ||
+        Math.abs(band.uvLineMid - focusBandAnim.lineMid) > 0.0005
+      ) busy = true;
+    } else {
+      if (!wide) {
+        if (searching) zoom = Math.min(1, (W - 20) / (2 * pw + pw * 0.08));
+        else tx = focus === "r" ? pw / 2 : -pw / 2;
+        if (held?.held) tx = (heldDir > 0 ? -1 : 1) * (pw / 2) * (1 - 2 * held.held.u);
+      } else if (searching) zoom = 0.93;
+      // Full-book mode leaning (or user zoom in book mode).
+      leaning = !searching && !turning && (wide ? readingOn || bookZoom > 1.01 : !!w || !!turnedFor || bookZoom > 1.01);
+      if (leaning) {
+        const baseZoom = wide ? Math.max(1, Math.min(1.6, (1.32 * H) / ph, (0.7 * W) / pw)) : closeZoom();
+        zoom = baseZoom * bookZoom;
+        tx = focus === "r" ? pw / 2 : -pw / 2;
+        const room = Math.max(0, ph / 2 + 28 - H / (2 * zoom));
+        ty = w ? clamp(ph / 2 - (w.y / PH) * ph - (wide ? 0 : (0.12 * H) / zoom), -room, room) : room;
+      } else if (!searching && !turning && bookZoom < 0.99) {
+        zoom *= bookZoom;
+      }
+      tilt = (leaning ? (wide ? 0.1 : 0.04) : wide ? 0.22 : 0.12) + (searching ? 0.09 : 0) + (pointer ? pointer.y * 0.04 : 0);
     }
+
     root.classList.toggle("leaning", leaning);
-    const tilt = (leaning ? (wide ? 0.1 : 0.04) : wide ? 0.22 : 0.12) + (searching ? 0.09 : 0) + (pointer ? pointer.y * 0.04 : 0);
-    const yaw = pointer ? pointer.x * -0.05 : 0;
-    const kc = reduced ? 1 : 1 - Math.exp(-dt / (searching ? 420 : 300));
-    if (pan) cam.x = clamp(pan.base - pan.dx / cam.zoom, -pw / 2, pw / 2);
+    const kc = reduced ? 1 : 1 - Math.exp(-dt / (searching ? 380 : 170));
+    const ky = reduced ? 1 : 1 - Math.exp(-dt / (focusedNow ? 200 : 420));
+    if (pan?.mode === "page") cam.x = clamp(pan.base - pan.dx / cam.zoom, -pw / 2, pw / 2);
     else cam.x += (tx - cam.x) * kc;
     cam.zoom += (zoom - cam.zoom) * kc;
-    cam.y += (ty - cam.y) * (reduced ? 1 : 1 - Math.exp(-dt / 520)); // lines go by slower than pages
+    cam.y += (ty - cam.y) * ky;
     cam.tilt += (tilt - cam.tilt) * kc;
     cam.yaw += (yaw - cam.yaw) * kc;
-    if (Math.abs(tx - cam.x) > 0.3 || Math.abs(ty - cam.y) > 0.3 || Math.abs(zoom - cam.zoom) > 0.001 || Math.abs(tilt - cam.tilt) > 0.0005 || Math.abs(yaw - cam.yaw) > 0.0005) busy = true;
+    focusMix += (targetFocusMix - focusMix) * kc;
+    if (Math.abs(targetFocusMix - focusMix) < 0.002) focusMix = targetFocusMix;
+    if (
+      Math.abs(tx - cam.x) > 0.3 ||
+      Math.abs(ty - cam.y) > 0.3 ||
+      Math.abs(zoom - cam.zoom) > 0.001 ||
+      Math.abs(tilt - cam.tilt) > 0.0005 ||
+      Math.abs(yaw - cam.yaw) > 0.0005 ||
+      Math.abs(targetFocusMix - focusMix) > 0.002
+    ) busy = true;
 
     // While Tilawa listens for a place, the next page's corner lifts, ready to turn.
     const peel = mode === "search" && !leaves.length && !reduced ? 0.16 + 0.1 * Math.sin(t / 480) : 0;
@@ -667,7 +1017,16 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     for (const a of arts.values()) if (a.moving && a.used === t) busy = true;
 
     // The book stays centred in the box, below the headroom.
-    book.render({ ...cam, y: cam.y + lift / 2 / cam.zoom }, sheets, TL, TR);
+    const focusWin: FocusWindow | undefined = focusMix > 0.001 ? {
+      mix: focusMix,
+      side: focus === "r" ? 1 : -1,
+      top: focusBandAnim.top,
+      bot: focusBandAnim.bot,
+      feather: focusBandAnim.feather,
+      lineMid: focusBandAnim.lineMid,
+      lineHalf: focusBandAnim.lineHalf,
+    } : undefined;
+    book.render({ ...cam, y: cam.y + lift / 2 / cam.zoom }, sheets, TL, TR, focusWin);
     if (!painted) { painted = true; stage.classList.add("mushaf-ready"); loadText(); }
     trim();
     if (busy || pan) wake();
@@ -678,6 +1037,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
   function clear() {
     lights.said.clear(); lights.marks.clear(); lights.lits.clear(); lights.glows.clear();
     lights.current = lights.from = null;
+    lockedAyah = null;
     turnedFor = null;
     bump();
   }
@@ -696,7 +1056,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     get total() { return total; },
     get names() { return AR ? meta.namesAr : meta.names; },
     index,
-    survey() { mode = "rest"; overview = false; clear(); },
+    survey() { mode = "rest"; overview = false; manualOverride = false; clear(); },
     search(candidates) {
       if (mode === "lock") clear();
       mode = "search";
@@ -706,11 +1066,14 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     lock(i) {
       const first = mode !== "lock";
       mode = "lock";
+      const [s, a] = ref(i);
+      lockedAyah = `${s}:${a}`;
+      manualOverride = false;
+      manualPanX = 0;
       const arrived = show(i);
       if (first) void arrived.then(() => {
         if (mode !== "lock") return;
         overview = false;
-        const [s, a] = ref(i);
         lights.glows.set(`${s}:${a}`, performance.now() + 250);
         bump();
       });
@@ -722,10 +1085,18 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
       lights.said.clear(); lights.current = lights.from = null;
       for (const i of indexes) { const [s, a] = ref(i); lights.lits.add(`${s}:${a}`); }
       bump();
-      if (indexes.length) void show(indexes[0]);
+      if (indexes.length) {
+        const [s, a] = ref(indexes[0]);
+        lockedAyah = `${s}:${a}`;
+        manualOverride = false;
+        void show(indexes[0]);
+      }
     },
     follow(s, a, w) {
       const i = index(s, a), p = pageOf(i), k = `${s}:${a}:${w}`;
+      lockedAyah = `${s}:${a}`;
+      manualOverride = false;
+      manualPanX = 0;
       if (k !== turnedFor && (norm(p) !== at || focus !== (p % 2 ? "r" : "l"))) void show(i);
       if (lights.current) lights.said.add(lights.current);
       for (let j = 0; j < w; j++) lights.said.add(`${s}:${a}:${j}`);
@@ -734,7 +1105,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
         // The page's last word: once it's under way, turn to the next page so the reciter can read on.
         clearTimeout(endTimer); turnedFor = null;
         if (p < last() && i === pageStart[p] - 1 && w === (wordsOf(i)?.length ?? 0) - 1)
-          endTimer = setTimeout(() => { if (lights.current === k) { turnedFor = k; void show(i + 1); } }, END_TURN);
+          endTimer = window.setTimeout(() => { if (lights.current === k) { turnedFor = k; manualLine = 0; void show(i + 1); } }, END_TURN);
       }
       bump();
     },
@@ -756,9 +1127,11 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     onTurn: null,
     onUser: null,
     reading(on) { readingOn = on; wake(); },
+    setViewMode,
+    setZoom,
   };
 
-  edges();
+  syncControls();
   layout();
   read(...(await book$));
   wake();

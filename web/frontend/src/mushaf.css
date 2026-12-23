@@ -1,7 +1,7 @@
 /* The mushaf hero (src/mushaf.ts). The book is a WebGL canvas; this is only where it sits. */
 .hero-mushaf :is(#field, #field-tip, #example-verse, #ayah) { display: none; }
 .hero-mushaf .layer { z-index: 3; }
-.hero-mushaf .verse-wrap { pointer-events: none; align-content: end; mask-image: none; padding-block: 0 18px; }
+.hero-mushaf .verse-wrap { pointer-events: none; align-content: end; mask-image: none; padding-block: 0 58px; }
 .hero-mushaf .hint { font-size: 16px; box-shadow: 0 10px 30px -10px rgb(5 8 60 / 0.6); }
 .hero-mushaf .stage { min-height: 58svh; isolation: isolate; }
 .hero-mushaf .stage::before {
@@ -26,15 +26,48 @@
   .book-placeholder > div { --pw: min((100cqw - 90px) / 2, (100cqh - 90px) * 0.6803); translate: -50% -50%; }
 }
 
-.mushaf { position: absolute; inset: 40px 0 0; outline: none; touch-action: pan-y; cursor: grab; -webkit-tap-highlight-color: transparent; }
+.mushaf { position: absolute; inset: 40px 0 46px; outline: none; touch-action: pan-y; cursor: grab; -webkit-tap-highlight-color: transparent; }
 .mushaf:active { cursor: grabbing; }
 /* Headroom above the box (--lift): a page standing up mid-turn rises over what's above, instead of being cut off. */
 .mushaf canvas { position: absolute; left: 0; top: calc(var(--lift, 0px) * -1); width: 100%; height: calc(100% + var(--lift, 0px)); pointer-events: none; }
 /* Reading in close, the page is taller than the stage: it fades out under the place above and the controls below. */
-.mushaf.leaning canvas {
+.mushaf.leaning:not(.focus-mode) canvas {
   mask-image: linear-gradient(transparent calc(var(--lift, 0px) - 30px), #000 calc(var(--lift, 0px) + 14px), #000 calc(100% - 46px), transparent);
 }
+/* In 3-line focus mode, the shader feathers the 3-line band itself; only clip gently at the canvas viewport edge. */
+.mushaf.focus-mode canvas {
+  mask-image: linear-gradient(transparent calc(var(--lift, 0px) - 8px), #000 calc(var(--lift, 0px) + 12px), #000 calc(100% - 14px), transparent);
+}
 .mushaf:focus-visible { outline: 2px solid var(--white); outline-offset: -4px; border-radius: 12px; }
+
+/* Floating reading controls (3-line focus / full book, zoom -, %, +, line ↑/↓). */
+.mushaf-controls {
+  position: absolute; bottom: 6px; left: 50%; transform: translateX(-50%); z-index: 5;
+  display: flex; align-items: center; gap: 6px; max-width: calc(100% - 20px);
+  padding: 4px 6px; border-radius: 999px;
+  background: rgb(11 17 110 / 0.78); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgb(252 251 247 / 0.22); box-shadow: 0 10px 28px -12px rgb(3 6 48 / 0.75);
+  color: var(--white); font-size: 13px; font-weight: 600; white-space: nowrap;
+}
+.mushaf-seg, .mushaf-group { display: flex; align-items: center; gap: 2px; }
+.mushaf-controls button {
+  border: 0; background: transparent; color: var(--white);
+  height: 30px; min-width: 30px; padding-inline: 10px; border-radius: 999px;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 13px; font-weight: 600; line-height: 1;
+  transition: background-color 0.15s, color 0.15s, opacity 0.15s;
+}
+.mushaf-controls button:hover:not(:disabled) { background: rgb(252 251 247 / 0.16); }
+.mushaf-controls button:focus-visible { outline: 2px solid var(--white); outline-offset: 1px; }
+.mushaf-seg button[aria-pressed="true"] { background: var(--white); color: var(--blue); }
+.mushaf-seg button[aria-pressed="true"]:hover { background: var(--white); }
+.mushaf-zoom-val { min-width: 50px; padding-inline: 8px; font-variant-numeric: tabular-nums; opacity: 0.92; }
+.mushaf-sep { width: 1px; height: 18px; background: rgb(252 251 247 / 0.22); flex: none; }
+.mushaf-controls[data-mode="book"] .mushaf-line-only { display: none; }
+
+/* In 3-line focus mode, give the reading stage full hero width even before starting a take, so lines stay huge. */
+body.hero-mushaf.mushaf-focus h1 { display: none; }
+body.hero-mushaf.mushaf-focus .stage { min-height: 62svh; }
 
 /* Wide screens: the words on the left, the mushaf as large as the hero allows on the right. */
 @media (min-width: 1100px) {
@@ -57,15 +90,19 @@
   .hero-mushaf #status { inset-inline-end: var(--pad); }
 }
 
-/* Wide screens, during a take: the mushaf takes the whole width, centred, and the camera comes in on the page. */
+/* Wide screens, during a take or in 3-line focus mode: the mushaf takes the whole width, centred. */
 @media (min-width: 1100px) {
-  body.hero-mushaf:not([data-view="idle"]) .hero { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto auto; }
-  body.hero-mushaf:not([data-view="idle"]) .stage { grid-column: 1; grid-row: 2; margin-inline: calc(var(--pad) * -1); }
-  body.hero-mushaf:not([data-view="idle"]) .layer { padding-inline: var(--pad); }
-  body.hero-mushaf:not([data-view="idle"]) .notes-wrap { grid-column: 1; grid-row: 3; }
-  body.hero-mushaf:not([data-view="idle"]) .dock { grid-column: 1; grid-row: 4; }
-  body.hero-mushaf:not([data-view="idle"]) .view { flex-direction: row; align-items: center; gap: 24px; }
-  body.hero-mushaf:not([data-view="idle"]) #view-listening .live { order: 2; }
+  body.hero-mushaf:is(:not([data-view="idle"]), .mushaf-focus) .hero {
+    grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto auto;
+    height: calc(100svh - 35px); min-height: 680px;
+  }
+  body.hero-mushaf:is(:not([data-view="idle"]), .mushaf-focus) .stage { grid-column: 1; grid-row: 2; margin-inline: calc(var(--pad) * -1); min-height: 0; }
+  body.hero-mushaf:is(:not([data-view="idle"]), .mushaf-focus) .layer { padding-inline: var(--pad); }
+  body.hero-mushaf:is(:not([data-view="idle"]), .mushaf-focus) .notes-wrap { grid-column: 1; grid-row: 3; }
+  body.hero-mushaf:is(:not([data-view="idle"]), .mushaf-focus) .dock { grid-column: 1; grid-row: 4; }
+  body.hero-mushaf:is(:not([data-view="idle"]), .mushaf-focus) .view { flex-direction: row; align-items: center; gap: 24px; }
+  body.hero-mushaf:is(:not([data-view="idle"]), .mushaf-focus) #view-idle .demo-note { margin-inline-start: auto; max-width: none; }
+  body.hero-mushaf:is(:not([data-view="idle"]), .mushaf-focus) #view-listening .live { order: 2; }
 }
 
 /* Phones: a smaller headline, so the page can take the width of the screen. */
@@ -73,9 +110,12 @@
   body.hero-mushaf h1 { font-size: clamp(28px, 8vw, 36px); line-height: 1.04; padding-block: 6px 12px; }
   .hero-mushaf .stage { min-height: 52svh; }
   /* Reading in close, the lines fade in below the place and the missed-word note, not under them. */
-  .mushaf.leaning canvas {
+  .mushaf.leaning:not(.focus-mode) canvas {
     mask-image: linear-gradient(transparent calc(var(--lift, 0px) + 22px), #000 calc(var(--lift, 0px) + 58px), #000 calc(100% - 46px), transparent);
   }
+  .mushaf-controls { gap: 4px; padding: 3px 5px; font-size: 12px; }
+  .mushaf-controls button { height: 28px; min-width: 28px; padding-inline: 8px; font-size: 12px; }
+  .mushaf-zoom-val { min-width: 44px; padding-inline: 4px; }
 }
 
 @media (max-width: 379px) and (max-height: 640px) {

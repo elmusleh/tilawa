@@ -325,7 +325,7 @@ export function blank(scale: number, opening: boolean): Canvas {
   const key = `${scale}:${opening}`;
   let c = blanks.get(key);
   if (c) return c;
-  if (blanks.size > 6) blanks.clear();
+  if (blanks.size > 3) blanks.clear();
   c = canvas(Math.round(PW * scale), Math.round(PH * scale));
   const g = ctx(c);
   g.scale(scale, scale);

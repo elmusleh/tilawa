@@ -1,0 +1,253 @@
+/**
+ * Pure geometry and camera math for the mushaf's 3-line reading focus mode and user zoom.
+ * Kept DOM- and WebGL-free so every edge case (opening pages, page boundaries, RTL panning,
+ * high-DPI texture scaling) can be verified deterministically in unit tests.
+ */
+
+import { PH, PW, type Layout, type Word } from "./page";
+
+export type ViewMode = "focus" | "book";
+
+export const ZOOM_STOPS = [0.6, 0.75, 0.9, 1.0, 1.15, 1.3, 1.5, 1.75, 2.0, 2.25, 2.5] as const;
+export const MIN_ZOOM = 0.5;
+export const MAX_ZOOM = 2.5;
+
+const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+
+export interface FocusBand {
+  /** Index of the focused line in lay.lines. */
+  lineIndex: number;
+  /** Vertical center of the focused line in page units (0..PH). */
+  curMid: number;
+  /** Pitch between consecutive lines in page units. */
+  pitch: number;
+  /** Top and bottom of the 3-line full-clarity band in page units (0..PH). */
+  top: number;
+  bot: number;
+  /** Feather width outside [top, bot] in page units. */
+  feather: number;
+  /** Half-height of the active line highlight in page units. */
+  lineHalf: number;
+  /** Text horizontal span fraction of PW (including comfortable margins). */
+  textSpanFrac: number;
+  /** Normalized UV coordinates (0..1) for the WebGL shader. */
+  uvTop: number;
+  uvBot: number;
+  uvFeather: number;
+  uvLineMid: number;
+  uvLineHalf: number;
+}
+
+/** First readable line on a page (skips leading surah cartouche/basmala when text follows). */
+export function defaultLineIndex(lay: Layout | null): number {
+  if (!lay || !lay.lines.length) return 0;
+  const firstText = lay.lines.findIndex((l) => l.kind === "text");
+  return firstText >= 0 ? firstText : 0;
+}
+
+/**
+ * Resolves which line on `lay` should be focused:
+ * 1. The line containing `wordKey` (active recitation cursor), if on this page.
+ * 2. The line containing the first word of `ayahKey` (just-locked ayah), if on this page.
+ * 3. `fallbackIndex`, clamped to the page's lines.
+ */
+export function findLineIndex(
+  lay: Layout | null,
+  wordKey: string | null,
+  ayahKey: string | null,
+  fallbackIndex: number,
+): number {
+  if (!lay || !lay.lines.length) return 0;
+  const matchWord = wordKey ? lay.words.get(wordKey) : undefined;
+  if (matchWord) {
+    const idx = lay.lines.findIndex((l) => l.words.some((w) => w.k === matchWord.k));
+    if (idx >= 0) return idx;
+    let best = 0;
+    let bestDist = Infinity;
+    lay.lines.forEach((l, i) => {
+      const d = Math.abs(l.y - matchWord.y);
+      if (d < bestDist) {
+        bestDist = d;
+        best = i;
+      }
+    });
+    return best;
+  }
+  if (ayahKey) {
+    const idx = lay.lines.findIndex((l) => l.words.some((w) => w.a === ayahKey));
+    if (idx >= 0) return idx;
+  }
+  return clamp(Math.round(fallbackIndex), 0, lay.lines.length - 1);
+}
+
+/**
+ * Computes the 3-line focus window (1 line before + current line + 1 line after) in page units and UVs.
+ */
+export function computeFocusBand(lay: Layout | null, rawLineIndex: number): FocusBand {
+  const opening = lay?.opening ?? false;
+  const slot = opening ? (1110 - 470) / 8 : (1328 - 142) / 15;
+  const textSpanFrac = opening ? 0.66 : 0.82;
+
+  if (!lay || !lay.lines.length) {
+    const curMid = (opening ? 470 : 142) + slot * 0.5;
+    const top = Math.max(0, curMid - slot * 0.52);
+    const bot = Math.min(PH, curMid + slot * 1.52);
+    const feather = slot * 0.36;
+    const lineHalf = slot * 0.48;
+    return {
+      lineIndex: 0,
+      curMid,
+      pitch: slot,
+      top,
+      bot,
+      feather,
+      lineHalf,
+      textSpanFrac,
+      uvTop: top / PH,
+      uvBot: bot / PH,
+      uvFeather: feather / PH,
+      uvLineMid: curMid / PH,
+      uvLineHalf: lineHalf / PH,
+    };
+  }
+
+  const n = lay.lines.length;
+  const i = clamp(Math.round(rawLineIndex), 0, n - 1);
+  const lineMid = (idx: number) => {
+    const ln = lay.lines[idx];
+    return ln.span ? (ln.span[0] + ln.span[1]) / 2 : ln.y - lay.f * 0.14;
+  };
+  const pitch = n > 1 ? Math.max(slot * 0.75, Math.abs(lineMid(1) - lineMid(0))) : slot;
+  const curMid = lineMid(i);
+  const topIdx = Math.max(0, i - 1);
+  const botIdx = Math.min(n - 1, i + 1);
+
+  // Place the full-clarity band edges and tight feather strictly in the inter-line whitespace gap so lines
+  // i-2 and i+2 disappear completely while diacritics on lines i-1, i, and i+1 remain unclipped.
+  const topPad = topIdx === 0 ? 0.48 : 0.42;
+  const botPad = botIdx === n - 1 ? 0.48 : 0.44;
+  const top = Math.max(0, lineMid(topIdx) - pitch * topPad);
+  const bot = Math.min(PH, lineMid(botIdx) + pitch * botPad);
+  const feather = pitch * 0.12;
+  const lineHalf = pitch * 0.46;
+
+  return {
+    lineIndex: i,
+    curMid,
+    pitch,
+    top,
+    bot,
+    feather,
+    lineHalf,
+    textSpanFrac,
+    uvTop: top / PH,
+    uvBot: bot / PH,
+    uvFeather: feather / PH,
+    uvLineMid: curMid / PH,
+    uvLineHalf: lineHalf / PH,
+  };
+}
+
+export interface FocusCameraInput {
+  W: number;
+  H: number;
+  pw: number;
+  ph: number;
+  side: "r" | "l";
+  band: FocusBand;
+  userZoom: number;
+  /** Current recited word on the active page (for RTL horizontal auto-pan when zoomed past full-line width). */
+  word: Word | null;
+  /** Optional manual horizontal pan offset in world units (when user drags horizontally while deeply zoomed). */
+  manualPanX?: number;
+}
+
+export interface FocusCameraResult {
+  /** Base 100% zoom that fits the 3-line band cleanly in the stage. */
+  baseZoom: number;
+  /** Final camera zoom (baseZoom * userZoom). */
+  zoom: number;
+  /** Camera world X target. */
+  tx: number;
+  /** Camera world Y target (centers current line vertically). */
+  ty: number;
+  /** Maximum horizontal pan range (world units) beyond page center when zoomed past line width. */
+  maxPanX: number;
+}
+
+/**
+ * Computes camera zoom and position for 3-line focus mode.
+ * At userZoom = 1.0, the full line fills the stage width while ensuring all 3 lines fit vertically.
+ * Above 1.0, the text grows larger and smoothly pans horizontally (with RTL look-ahead) to follow the active word.
+ */
+export function computeFocusCamera(input: FocusCameraInput): FocusCameraResult {
+  const { W, H, pw, ph, side, band, word } = input;
+  const userZoom = clamp(input.userZoom, MIN_ZOOM, MAX_ZOOM);
+
+  const safeW = Math.max(120, W - 24);
+  const safeH = Math.max(120, H - 56);
+  // 3 lines + top/bottom feather + breathing room for place header and floating toolbar.
+  const threeLineHeightFrac = (band.pitch * 3.85) / PH;
+  const zW = safeW / (pw * band.textSpanFrac);
+  const zH = safeH / (ph * threeLineHeightFrac);
+  const baseZoom = Math.max(1, Math.min(zW, zH));
+  const zoom = baseZoom * userZoom;
+
+  const pageCenterX = side === "r" ? pw / 2 : -pw / 2;
+  const visW = W / zoom;
+  const textWorldW = pw * band.textSpanFrac;
+  const maxPanX = Math.max(0, (textWorldW - visW) / 2);
+
+  let tx = pageCenterX;
+  if (maxPanX > 0.5) {
+    if (word) {
+      const wordPageX = (word.x0 + word.x1) / 2;
+      const wordWorldX = side === "r" ? (wordPageX / PW) * pw : (wordPageX / PW - 1) * pw;
+      // Arabic reads right-to-left: bias camera slightly left of the active word so upcoming words stay in view.
+      const rtlLookAhead = visW * 0.14;
+      tx = clamp(wordWorldX - rtlLookAhead, pageCenterX - maxPanX, pageCenterX + maxPanX);
+    } else if (input.manualPanX !== undefined) {
+      tx = clamp(pageCenterX + input.manualPanX, pageCenterX - maxPanX, pageCenterX + maxPanX);
+    } else {
+      // Without an active word, anchor toward the right side (start of Arabic lines).
+      tx = pageCenterX + maxPanX;
+    }
+  }
+
+  // Center the current line vertically inside the stage (no room-clamping so line 1 and line 15 sit dead-center).
+  const ty = ph / 2 - (band.curMid / PH) * ph;
+
+  return { baseZoom, zoom, tx, ty, maxPanX };
+}
+
+/** Steps userZoom to the next/previous discrete stop. */
+export function stepZoomLevel(current: number, dir: 1 | -1): number {
+  const eps = 0.015;
+  if (dir > 0) {
+    for (const s of ZOOM_STOPS) if (s > current + eps) return s;
+    return MAX_ZOOM;
+  }
+  for (let i = ZOOM_STOPS.length - 1; i >= 0; i--) {
+    if (ZOOM_STOPS[i] < current - eps) return ZOOM_STOPS[i];
+  }
+  return MIN_ZOOM;
+}
+
+/**
+ * Computes the page canvas texture scale (`pixels per page unit`) needed for razor-sharp typography
+ * at the active zoom level, bounded by GPU MAX_TEXTURE_SIZE and memory limits.
+ */
+export function computeTextureScale(
+  pw: number,
+  dpr: number,
+  effectiveZoom: number,
+  maxTextureSize: number,
+): { scale: number; cacheCap: number } {
+  const gpuMax = Math.max(1.3, (Math.max(2048, maxTextureSize) - 64) / PH);
+  const hardMax = Math.min(gpuMax, 3.6);
+  const raw = (pw * dpr * 1.1 * effectiveZoom) / PW;
+  // Quantize to 0.1 steps so tiny zoom jitters don't churn the page cache.
+  const scale = Math.round(clamp(raw, 0.5, hardMax) * 10) / 10;
+  const cacheCap = scale > 2.6 ? 5 : scale > 1.8 ? 8 : 16;
+  return { scale, cacheCap };
+}
