@@ -15,6 +15,7 @@ import "./mushaf.css";
 import { fetchFieldData } from "./field";
 import { AR, t } from "./i18n";
 import { ayahKey, splitDisplayWords, type QuranText } from "./lib/quran-words";
+import { ScreenWakeController, type WakeLockState } from "./lib/wake-lock";
 import {
   computeFocusBand,
   computeFocusCamera,
@@ -71,6 +72,8 @@ export interface Mushaf {
   setZoom(zoom: number): void;
   /** Enters or exits distraction-free presentation fullscreen mode. */
   setPresent(on: boolean): void;
+  /** Enables or disables keeping the screen awake while reading. */
+  setKeepAwake(on: boolean): void;
 }
 
 const PAGES = 604;
@@ -293,9 +296,10 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
   const cam = { x: 0, y: 0, zoom: 1, tilt: 0.14, yaw: 0 };
   let readingOn = false;
 
-  // Reading view preferences: 3-line focus (1 line before + current + 1 line after) and user zoom multiplier.
+  // Reading view preferences: 3-line focus (1 line before + current + 1 line after), user zoom, and keep-awake.
   const PREF_MODE = "tilawa:mushaf-mode";
   const PREF_ZOOM = "tilawa:mushaf-zoom";
+  const PREF_AWAKE = "tilawa:mushaf-awake";
   const loadMode = (): ViewMode => {
     try { return localStorage.getItem(PREF_MODE) === "book" ? "book" : "focus"; } catch { return "focus"; }
   };
@@ -305,9 +309,13 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
       return Number.isFinite(v) && v >= MIN_ZOOM && v <= MAX_ZOOM ? v : 1;
     } catch { return 1; }
   };
+  const loadAwake = (): boolean => {
+    try { return localStorage.getItem(PREF_AWAKE) !== "0"; } catch { return true; }
+  };
   let viewMode: ViewMode = loadMode();
   let focusZoom = loadZoom();
   let bookZoom = 1;
+  let keepAwake = loadAwake();
   const activeZoom = () => (viewMode === "focus" ? focusZoom : bookZoom);
   let lockedAyah: string | null = null;
   let manualLine: number | null = null;
@@ -355,6 +363,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
   // ------------------------------------------------------------------------------------------- Reading controls bar
   const ICON_EXPAND = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>`;
   const ICON_COMPRESS = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14h6v6M20 10h-6V4M14 10l7-7M10 14l-7 7"/></svg>`;
+  const ICON_AWAKE = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`;
   const controls = document.createElement("div");
   controls.className = "mushaf-controls";
   controls.setAttribute("role", "toolbar");
@@ -376,6 +385,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
       <button type="button" data-line="next" aria-label="${t("Next line", "السطر التالي")}" title="${t("Next line (↓)", "السطر التالي (↓)")}">↓</button>
     </div>
     <span class="mushaf-sep" aria-hidden="true"></span>
+    <button type="button" data-awake aria-pressed="true" aria-label="${t("Keep screen awake", "إبقاء الشاشة مضاءة")}" title="${t("Keep screen awake while reading", "إبقاء الشاشة مضاءة أثناء القراءة")}">${ICON_AWAKE}<span class="mushaf-awake-label">${t("Awake", "مضاءة")}</span></button>
     <button type="button" data-present aria-pressed="false" aria-label="${t("Presentation fullscreen", "وضع العرض الكامل")}" title="${t("Presentation fullscreen (P)", "وضع العرض الكامل (P)")}">${ICON_EXPAND}<span class="mushaf-present-label">${t("Full screen", "ملء الشاشة")}</span></button>
   `;
   stage.append(controls);
@@ -386,22 +396,45 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
   const btnZoomIn = controls.querySelector<HTMLButtonElement>('[data-zoom="in"]')!;
   const btnLinePrev = controls.querySelector<HTMLButtonElement>('[data-line="prev"]')!;
   const btnLineNext = controls.querySelector<HTMLButtonElement>('[data-line="next"]')!;
+  const btnAwake = controls.querySelector<HTMLButtonElement>("[data-awake]")!;
   const btnPresent = controls.querySelector<HTMLButtonElement>("[data-present]")!;
 
   let presenting = false;
-  let wakeLock: { release(): Promise<void> } | null = null;
   let hudTimer = 0;
 
-  async function requestWakeLock() {
-    const wl = (navigator as Navigator & { wakeLock?: { request(t: "screen"): Promise<{ release(): Promise<void> }> } }).wakeLock;
-    if (!wl || wakeLock) return;
-    try { wakeLock = await wl.request("screen"); } catch {}
+  let wakeState: WakeLockState = "off";
+  const wakeCtrl = new ScreenWakeController({
+    onState(next) {
+      wakeState = next;
+      syncAwakeButton();
+    },
+  });
+  wakeState = wakeCtrl.state;
+
+  function syncAwakeButton() {
+    const active = keepAwake || readingOn || presenting;
+    const supported = wakeCtrl.supported;
+    btnAwake.setAttribute("aria-pressed", String(supported && active));
+    btnAwake.dataset.state = wakeState;
+    btnAwake.disabled = !supported;
+    if (!supported) {
+      btnAwake.title = t("Screen Wake Lock is not supported by this browser", "هذا المتصفح لا يدعم ميزة إبقاء الشاشة مضاءة");
+    } else if (wakeState === "active") {
+      btnAwake.title = t("Screen stays awake while Tilawa is open (click to allow sleep)", "الشاشة تبقى مضاءة ما دامت الصفحة مفتوحة (اضغط للسماح بالسكون)");
+    } else if (active && wakeState === "pending") {
+      btnAwake.title = t("Keep awake enabled — click or tap anywhere to activate", "إبقاء الشاشة مفعّل — انقر في أي مكان لتنشيطه");
+    } else {
+      btnAwake.title = t("Prevent screen from sleeping or locking while reading", "منع الشاشة من السكون أو القفل أثناء القراءة");
+    }
   }
-  function releaseWakeLock() {
-    const lock = wakeLock;
-    wakeLock = null;
-    if (lock) void lock.release().catch(() => {});
+
+  function setKeepAwake(on: boolean) {
+    keepAwake = on;
+    try { localStorage.setItem(PREF_AWAKE, on ? "1" : "0"); } catch {}
+    void wakeCtrl.setReason("awake", on);
+    syncAwakeButton();
   }
+
   function pokeHud() {
     document.body.classList.remove("mushaf-hud-quiet");
     clearTimeout(hudTimer);
@@ -411,27 +444,26 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     }, 3500);
   }
   window.addEventListener("pointermove", () => { if (presenting) pokeHud(); }, { passive: true });
-  window.addEventListener("pointerdown", () => { if (presenting) pokeHud(); }, { passive: true });
-  document.addEventListener("visibilitychange", () => {
-    if (presenting && document.visibilityState === "visible") void requestWakeLock();
-    else if (document.visibilityState === "hidden") releaseWakeLock();
-  });
+  window.addEventListener("pointerdown", () => {
+    if (presenting) pokeHud();
+    if (wakeCtrl.state === "pending") void wakeCtrl.retryIfNeeded();
+  }, { passive: true });
+  window.addEventListener("pagehide", () => void wakeCtrl.dispose());
 
   function setPresent(on: boolean) {
     if (on === presenting) return;
     presenting = on;
     if (on && viewMode !== "focus") setViewMode("focus");
     document.body.classList.toggle("mushaf-present", on);
+    void wakeCtrl.setReason("present", on);
     if (on) {
       pokeHud();
-      void requestWakeLock();
       if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
         void document.documentElement.requestFullscreen().catch(() => {});
       }
     } else {
       clearTimeout(hudTimer);
       document.body.classList.remove("mushaf-hud-quiet");
-      releaseWakeLock();
       if (document.fullscreenElement && document.exitFullscreen) {
         void document.exitFullscreen().catch(() => {});
       }
@@ -461,6 +493,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     btnZoomVal.textContent = `${AR ? arabicDigits(pct) : pct}%`;
     btnZoomOut.disabled = z <= MIN_ZOOM + 0.005;
     btnZoomIn.disabled = z >= MAX_ZOOM - 0.005;
+    syncAwakeButton();
     edges();
   }
 
@@ -512,6 +545,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     else if (btn === btnZoomVal) { manualPanX = 0; setZoom(1); }
     else if (btn === btnLinePrev) stepLine(-1);
     else if (btn === btnLineNext) stepLine(1);
+    else if (btn === btnAwake) setKeepAwake(!keepAwake);
     else if (btn === btnPresent) setPresent(!presenting);
   });
 
@@ -856,6 +890,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
       setPresent(false);
     }
     if (presenting) pokeHud();
+    if (wakeCtrl.state === "pending") void wakeCtrl.retryIfNeeded();
   });
 
   // Hovering a word lights it faintly, and the book leans a little toward the pointer.
@@ -1205,12 +1240,19 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     },
     onTurn: null,
     onUser: null,
-    reading(on) { readingOn = on; wake(); },
+    reading(on) {
+      readingOn = on;
+      void wakeCtrl.setReason("reading", on);
+      syncAwakeButton();
+      wake();
+    },
     setViewMode,
     setZoom,
     setPresent,
+    setKeepAwake,
   };
 
+  if (keepAwake) void wakeCtrl.setReason("awake", true);
   syncControls();
   layout();
   read(...(await book$));
