@@ -24,8 +24,11 @@ import {
   findLineIndex,
   MAX_ZOOM,
   MIN_ZOOM,
+  normalizeVisibleLines,
+  stepVisibleLines,
   stepZoomLevel,
   type ViewMode,
+  type VisibleLines,
 } from "./mushaf/focus";
 import { BookGL, gutter, sheet, FLAT, NX, NY, type FocusWindow, type Pose, type SheetDraw } from "./mushaf/gl";
 import { arabicDigits, blank as paper, FONT, inkPage, layoutPage, measureWords, PageArt, PH, PW, type Ayah, type Lights } from "./mushaf/page";
@@ -296,10 +299,14 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
   const cam = { x: 0, y: 0, zoom: 1, tilt: 0.14, yaw: 0 };
   let readingOn = false;
 
-  // Reading view preferences: 3-line focus (1 line before + current + 1 line after), user zoom, and keep-awake.
+  // Reading view preferences: focus view (3/5/7 lines around the current line), user zoom, and keep-awake.
   const PREF_MODE = "tilawa:mushaf-mode";
   const PREF_ZOOM = "tilawa:mushaf-zoom";
   const PREF_AWAKE = "tilawa:mushaf-awake";
+  const PREF_LINES = "tilawa:mushaf-lines";
+  const loadLines = (): VisibleLines => {
+    try { return normalizeVisibleLines(Number(localStorage.getItem(PREF_LINES)) || 3); } catch { return 3; }
+  };
   const loadMode = (): ViewMode => {
     try { return localStorage.getItem(PREF_MODE) === "book" ? "book" : "focus"; } catch { return "focus"; }
   };
@@ -314,6 +321,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
   };
   let viewMode: ViewMode = loadMode();
   let focusZoom = loadZoom();
+  let focusLines: VisibleLines = loadLines();
   let bookZoom = 1;
   let keepAwake = loadAwake();
   const activeZoom = () => (viewMode === "focus" ? focusZoom : bookZoom);
@@ -384,6 +392,8 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
       <button type="button" data-line="prev" aria-label="${t("Previous line", "السطر السابق")}" title="${t("Previous line (↑)", "السطر السابق (↑)")}">↑</button>
       <button type="button" data-line="next" aria-label="${t("Next line", "السطر التالي")}" title="${t("Next line (↓)", "السطر التالي (↓)")}">↓</button>
     </div>
+    <span class="mushaf-sep mushaf-line-only" aria-hidden="true"></span>
+    <button type="button" class="mushaf-line-only mushaf-lines-val" data-lines aria-label="${t("Lines shown", "عدد الأسطر المعروضة")}" title="${t("Lines shown: 3, 5 or 7 (L)", "عدد الأسطر المعروضة: ٣ أو ٥ أو ٧ (L)")}">3</button>
     <span class="mushaf-sep" aria-hidden="true"></span>
     <button type="button" data-awake aria-pressed="true" aria-label="${t("Keep screen awake", "إبقاء الشاشة مضاءة")}" title="${t("Keep screen awake while reading", "إبقاء الشاشة مضاءة أثناء القراءة")}">${ICON_AWAKE}<span class="mushaf-awake-label">${t("Awake", "مضاءة")}</span></button>
     <button type="button" data-present aria-pressed="false" aria-label="${t("Presentation fullscreen", "وضع العرض الكامل")}" title="${t("Presentation fullscreen (P)", "وضع العرض الكامل (P)")}">${ICON_EXPAND}<span class="mushaf-present-label">${t("Full screen", "ملء الشاشة")}</span></button>
@@ -396,6 +406,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
   const btnZoomIn = controls.querySelector<HTMLButtonElement>('[data-zoom="in"]')!;
   const btnLinePrev = controls.querySelector<HTMLButtonElement>('[data-line="prev"]')!;
   const btnLineNext = controls.querySelector<HTMLButtonElement>('[data-line="next"]')!;
+  const btnLines = controls.querySelector<HTMLButtonElement>("[data-lines]")!;
   const btnAwake = controls.querySelector<HTMLButtonElement>("[data-awake]")!;
   const btnPresent = controls.querySelector<HTMLButtonElement>("[data-present]")!;
 
@@ -493,8 +504,21 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     btnZoomVal.textContent = `${AR ? arabicDigits(pct) : pct}%`;
     btnZoomOut.disabled = z <= MIN_ZOOM + 0.005;
     btnZoomIn.disabled = z >= MAX_ZOOM - 0.005;
+    btnLines.textContent = t(`${focusLines} lines`, `${arabicDigits(focusLines)} أسطر`);
+    btnLines.setAttribute("aria-label", t(`${focusLines} lines shown, click for more`, `${arabicDigits(focusLines)} أسطر معروضة، اضغط للمزيد`));
     syncAwakeButton();
     edges();
+  }
+
+  function setVisibleLines(next: number) {
+    const snapped = normalizeVisibleLines(next);
+    if (snapped === focusLines) return;
+    focusLines = snapped;
+    try { localStorage.setItem(PREF_LINES, String(focusLines)); } catch {}
+    // Let the new window animate into place instead of snapping.
+    focusBandAnim.ready = false;
+    syncControls();
+    wake();
   }
 
   let scaleTimer = 0;
@@ -545,6 +569,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     else if (btn === btnZoomVal) { manualPanX = 0; setZoom(1); }
     else if (btn === btnLinePrev) stepLine(-1);
     else if (btn === btnLineNext) stepLine(1);
+    else if (btn === btnLines) setVisibleLines(stepVisibleLines(focusLines, 1));
     else if (btn === btnAwake) setKeepAwake(!keepAwake);
     else if (btn === btnPresent) setPresent(!presenting);
   });
@@ -879,6 +904,9 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
       e.preventDefault();
       manualPanX = 0;
       setZoom(1);
+    } else if ((e.key === "l" || e.key === "L") && !e.ctrlKey && !e.metaKey && viewMode === "focus") {
+      e.preventDefault();
+      setVisibleLines(stepVisibleLines(focusLines, 1));
     } else if ((e.key === "f" || e.key === "F") && !e.ctrlKey && !e.metaKey) {
       e.preventDefault();
       setViewMode(viewMode === "focus" ? "book" : "focus");
@@ -1030,7 +1058,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
         manualLine ?? defaultLineIndex(lay),
       );
       if (!manualOverride && (wordOnPage || lockedAyah)) manualLine = lineIdx;
-      const band = computeFocusBand(lay, lineIdx);
+      const band = computeFocusBand(lay, lineIdx, focusLines);
       const fc = computeFocusCamera({
         W,
         H,

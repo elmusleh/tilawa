@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Added
+- **Adjustable focus window (3 / 5 / 7 lines) with page-edge sliding (`web/frontend`)**: The reading toolbar now has a line-count button (`3 lines` → `5 lines` → `7 lines`, shortcut `L`, persisted) that fits more lines vertically while keeping the same full-width zoomed view. Near the top or bottom of a page the window now slides inward and the camera centers the whole window, so a new page or surah shows its cartouche, basmala and first lines together instead of pushing the start off screen.
 - **Interactive CLI launcher (`cli.sh`)**: Added an executable `cli.sh` at the repo root with an interactive menu and direct subcommands (`start`, `stop`, `restart`, `status`, `open [ar]`, `logs`, `setup`) that works from any directory, wraps the server in `systemd-inhibit` (`sleep:idle`) by default, opens the browser automatically, and stops the full process group cleanly.
 - **Always-on Screen Wake Lock & `Awake` toggle (`web/frontend`)**: Added `ScreenWakeController` (`src/lib/wake-lock.ts`) and an `Awake` / `مضاءة` toolbar toggle (enabled by default, with live green active indicator) that keeps the screen from sleeping or locking while reading, reciting, or presenting—re-acquiring automatically after tab switches, external releases, or user gestures.
 - **Calm matte black reading canvas (`web/frontend`)**: Replaced the bright cobalt blue hero/stage background and glow with a low-glare matte dark charcoal-black (`#0c0d10`) surface and warm neutral controls so attention stays on the Quran text.

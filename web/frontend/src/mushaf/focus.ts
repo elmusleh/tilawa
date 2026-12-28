@@ -12,7 +12,28 @@ export const ZOOM_STOPS = [0.6, 0.75, 0.9, 1.0, 1.15, 1.3, 1.5, 1.75, 2.0, 2.25,
 export const MIN_ZOOM = 0.5;
 export const MAX_ZOOM = 2.5;
 
+/** How many lines the focus view can show at once (odd, so one line stays centered). */
+export const VISIBLE_LINE_OPTIONS = [3, 5, 7] as const;
+export type VisibleLines = (typeof VISIBLE_LINE_OPTIONS)[number];
+
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+
+/** Snap an arbitrary count onto the supported line-window options. */
+export function normalizeVisibleLines(v: number): VisibleLines {
+  if (!Number.isFinite(v)) return 3;
+  return VISIBLE_LINE_OPTIONS.reduce((best, opt) => (Math.abs(opt - v) < Math.abs(best - v) ? opt : best), VISIBLE_LINE_OPTIONS[0]);
+}
+
+/** Cycles the visible-line count through 3 → 5 → 7 → 3. */
+export function stepVisibleLines(current: number, dir: 1 | -1 = 1): VisibleLines {
+  const opts = VISIBLE_LINE_OPTIONS;
+  const i = Math.round(current);
+  const idx = opts.indexOf(i as VisibleLines);
+  if (idx >= 0) return opts[(idx + dir + opts.length) % opts.length];
+  // Not on an option: go to the next one in the requested direction.
+  if (dir > 0) return opts.find((o) => o > current) ?? opts[0];
+  return [...opts].reverse().find((o) => o < current) ?? opts[opts.length - 1];
+}
 
 export interface FocusBand {
   /** Index of the focused line in lay.lines. */
@@ -81,17 +102,21 @@ export function findLineIndex(
 }
 
 /**
- * Computes the 3-line focus window (1 line before + current line + 1 line after) in page units and UVs.
+ * Computes the focus window in page units and UVs.
+ * With the stacked layout (the default) it shows `visibleLines` consecutive lines centered on the current line.
+ * Near the top or bottom of a page the window slides instead of clamping, so a page start shows the surah
+ * cartouche, basmala and first lines together (never just the header pushed off the bottom of the screen).
  */
-export function computeFocusBand(lay: Layout | null, rawLineIndex: number): FocusBand {
+export function computeFocusBand(lay: Layout | null, rawLineIndex: number, visibleLines: number = 3): FocusBand {
   const opening = lay?.opening ?? false;
   const slot = opening ? (1110 - 470) / 8 : (1328 - 142) / 15;
   const textSpanFrac = opening ? 0.66 : 0.82;
+  const want = Math.max(1, Math.round(Number.isFinite(visibleLines) ? visibleLines : 3));
 
   if (!lay || !lay.lines.length) {
     const curMid = (opening ? 470 : 142) + slot * 0.5;
     const top = Math.max(0, curMid - slot * 0.52);
-    const bot = Math.min(PH, curMid + slot * 1.52);
+    const bot = Math.min(PH, curMid + slot * (want - 0.48));
     const feather = slot * 0.36;
     const lineHalf = slot * 0.48;
     return {
@@ -119,11 +144,15 @@ export function computeFocusBand(lay: Layout | null, rawLineIndex: number): Focu
   };
   const pitch = n > 1 ? Math.max(slot * 0.75, Math.abs(lineMid(1) - lineMid(0))) : slot;
   const curMid = lineMid(i);
-  const topIdx = Math.max(0, i - 1);
-  const botIdx = Math.min(n - 1, i + 1);
+
+  // Consecutive lines centered on the current one, sliding inward at the page edges to fill the window.
+  const count = Math.min(n, Math.max(1, want));
+  const half = Math.floor(count / 2);
+  const topIdx = clamp(i - half, 0, n - count);
+  const botIdx = Math.min(n - 1, topIdx + count - 1);
 
   // Place the full-clarity band edges and tight feather strictly in the inter-line whitespace gap so lines
-  // i-2 and i+2 disappear completely while diacritics on lines i-1, i, and i+1 remain unclipped.
+  // just outside the window disappear completely while diacritics on the visible lines remain unclipped.
   const topPad = topIdx === 0 ? 0.48 : 0.42;
   const botPad = botIdx === n - 1 ? 0.48 : 0.44;
   const top = Math.max(0, lineMid(topIdx) - pitch * topPad);
@@ -163,7 +192,7 @@ export interface FocusCameraInput {
 }
 
 export interface FocusCameraResult {
-  /** Base 100% zoom that fits the 3-line band cleanly in the stage. */
+  /** Base 100% zoom that fits the visible band cleanly in the stage. */
   baseZoom: number;
   /** Final camera zoom (baseZoom * userZoom). */
   zoom: number;
@@ -176,8 +205,8 @@ export interface FocusCameraResult {
 }
 
 /**
- * Computes camera zoom and position for 3-line focus mode.
- * At userZoom = 1.0, the full line fills the stage width while ensuring all 3 lines fit vertically.
+ * Computes camera zoom and position for focus mode.
+ * At userZoom = 1.0, the full line fills the stage width while all visible lines fit vertically.
  * Above 1.0, the text grows larger and smoothly pans horizontally (with RTL look-ahead) to follow the active word.
  */
 export function computeFocusCamera(input: FocusCameraInput): FocusCameraResult {
@@ -186,10 +215,13 @@ export function computeFocusCamera(input: FocusCameraInput): FocusCameraResult {
 
   const safeW = Math.max(120, W - 24);
   const safeH = Math.max(120, H - 56);
-  // 3 lines + top/bottom feather + breathing room for place header and floating toolbar.
-  const threeLineHeightFrac = (band.pitch * 3.85) / PH;
+  // Visible band + top/bottom feather + breathing room for place header and floating toolbar.
+  // The 3-line baseline (3.85 pitches) is kept so the default window's zoom is unchanged; a taller
+  // window (5 or 7 lines) settles slightly further out so every line still fits without clipping.
+  const bandSpan = band.bot - band.top;
+  const heightFrac = Math.max(band.pitch * 3.85, bandSpan + band.pitch * 0.6 + band.feather * 2) / PH;
   const zW = safeW / (pw * band.textSpanFrac);
-  const zH = safeH / (ph * threeLineHeightFrac);
+  const zH = safeH / (ph * heightFrac);
   const baseZoom = Math.max(1, Math.min(zW, zH));
   const zoom = baseZoom * userZoom;
 
@@ -214,8 +246,10 @@ export function computeFocusCamera(input: FocusCameraInput): FocusCameraResult {
     }
   }
 
-  // Center the current line vertically inside the stage (no room-clamping so line 1 and line 15 sit dead-center).
-  const ty = ph / 2 - (band.curMid / PH) * ph;
+  // Center the whole visible window vertically inside the stage. For an interior window this equals the current
+  // line; at a page edge it keeps the slid window (e.g. surah header + basmala + first lines) fully on screen.
+  const windowMid = (band.top + band.bot) / 2;
+  const ty = ph / 2 - (windowMid / PH) * ph;
 
   return { baseZoom, zoom, tx, ty, maxPanX };
 }

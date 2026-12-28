@@ -28,23 +28,26 @@
    - **Status:** ⏳ Unimplemented
    - **Reason Deferred:** User asked for a `cli.sh` terminal launcher; desktop launcher entry is an optional next step if they want zero-terminal GUI startup.
 
-5. **Configurable Line Window Size (1 / 3 / 5 Lines)** — Priority 74% (High value) [Professionalism]
-   - **What:** Let the reader choose how many surrounding lines stay visible around the current line (for example 1, 3, or 5 lines) from the reading toolbar.
-   - **Why:** Readers standing far across a room may prefer a massive 1-line strip, while closer readers reviewing longer ayahs may prefer 5 lines at once.
-   - **How:** Parameterize `computeFocusBand()` in `web/frontend/src/mushaf/focus.ts` with a persisted `contextLines` setting (`0`, `1`, or `2`) and expose a compact selector in `.mushaf-controls`.
-   - **Status:** ⏳ Unimplemented
-   - **Reason Deferred:** User specifically requested 1 line before and 1 line after (3 lines); keeping the toolbar minimal until more line presets are needed.
-
-6. **End-to-End Playwright Test for Focus, Zoom, Wake Lock, and Presentation Mode** — Priority 72% (High value) [Best practices]
+5. **End-to-End Playwright Test for Focus, Zoom, Wake Lock, and Presentation Mode** — Priority 72% (High value) [Best practices]
    - **What:** Add a permanent Playwright browser test covering 3-line focus, zoom controls, line stepping, dark background, Awake toggle, and entering/exiting presentation mode (`P` / `Esc`).
    - **Why:** Automatically catches WebGL shader regressions, CSS cascade conflicts, or HUD overlap before future edits ship.
    - **How:** Create a test spec in `web/frontend/e2e/` that drives the toolbar buttons and keyboard shortcuts and asserts viewport geometry, wake-lock state, and zero console errors.
    - **Status:** ⏳ Unimplemented
    - **Reason Deferred:** Verified via headless Chromium runs and unit tests; permanent E2E spec awaits user preference on CI runtime budget.
 
-7. **Disable Outbound Telemetry in Local Custom Runs** — Priority 60% (Nice to have) [Security]
+6. **Disable Outbound Telemetry in Local Custom Runs** — Priority 60% (Nice to have) [Security]
    - **What:** Make local development and self-hosted runs disable SDK telemetry by default (controlled via an env var like `VITE_TILAWA_TELEMETRY=0`).
    - **Why:** Keeps your private local recitation setup strictly offline with zero unexpected background requests.
    - **How:** Update `loadTilawa()` in `web/frontend/src/main.ts` to pass `telemetry: false` when `import.meta.env.VITE_TILAWA_TELEMETRY === "0"` (or unconditionally in your personal fork).
    - **Status:** ⏳ Unimplemented
    - **Reason Deferred:** Outside the CLI launcher scope; straightforward opt-in if the user wants a strictly offline local build.
+
+7. **Auto-expand lines only at page/surah openings** — Priority 90% (High value) [Professionalism]
+   - **What:** Automatically show 5 lines whenever a page or surah starts, then return to your chosen 3-line view once you read on.
+   - **Why:** The first lines of a new page or surah (title, basmala, opening ayah) are where context matters most; you would not have to press the lines button each time.
+   - **How:** In the focus render block, temporarily pass `Math.max(focusLines, 5)` to `computeFocusBand` while the current line is among the first two lines of a page, then restore `focusLines` automatically.
+
+8. **Zoom-out automatically reveals more lines** — Priority 65% (Nice to have) [Professionalism]
+   - **What:** When you press `−` below 100%, grow the line window (e.g. 3 → 5 → 7) instead of just shrinking the same 3 lines.
+   - **Why:** Zooming out currently leaves black empty space because the band stays fixed at 3 lines.
+   - **How:** In the focus render block, if `focusZoom < 0.95` and the user has not picked a line count manually, derive `visibleLines` from `focusZoom` (e.g. `Math.ceil(3 / focusZoom)`) snapped to `VISIBLE_LINE_OPTIONS`.

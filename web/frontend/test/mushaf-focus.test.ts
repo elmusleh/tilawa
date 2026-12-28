@@ -12,7 +12,10 @@ const {
   findLineIndex,
   MAX_ZOOM,
   MIN_ZOOM,
+  normalizeVisibleLines,
+  stepVisibleLines,
   stepZoomLevel,
+  VISIBLE_LINE_OPTIONS,
 } = await import("../src/mushaf/focus");
 
 function makeLayout(page: number, opening = false): Layout {
@@ -77,6 +80,53 @@ describe("3-line focus band", () => {
     expect(last.uvBot).toBeLessThanOrEqual(1);
   });
 
+  test("slides the window at page edges instead of leaving blank space", () => {
+    const lay = makeLayout(10);
+    const mid = (i: number) => (lay.lines[i].span![0] + lay.lines[i].span![1]) / 2;
+    // First line: shows lines 0, 1, 2 (surah header, basmala, first text) all fully inside the band.
+    const first = computeFocusBand(lay, 0);
+    expect(first.top).toBeLessThan(mid(0));
+    expect(first.bot).toBeGreaterThan(mid(2));
+    // There are no lines above 0, so the window grows downward rather than showing empty above the header.
+    expect(first.bot - first.top).toBeGreaterThanOrEqual(first.pitch * 2.8);
+    // Last line: shows 12, 13, 14.
+    const last = computeFocusBand(lay, 14);
+    expect(last.top).toBeLessThan(mid(12));
+    expect(last.bot).toBeGreaterThan(mid(14));
+  });
+
+  test("shows 5 or 7 consecutive lines centered on the current line", () => {
+    const lay = makeLayout(10);
+    const mid = (i: number) => (lay.lines[i].span![0] + lay.lines[i].span![1]) / 2;
+    const five = computeFocusBand(lay, 7, 5);
+    for (const i of [5, 6, 7, 8, 9]) {
+      expect(mid(i)).toBeGreaterThan(five.top);
+      expect(mid(i)).toBeLessThan(five.bot);
+    }
+    expect(mid(4)).toBeLessThan(five.top);
+    expect(mid(10)).toBeGreaterThan(five.bot);
+
+    const seven = computeFocusBand(lay, 7, 7);
+    for (let i = 4; i <= 10; i++) {
+      expect(mid(i)).toBeGreaterThan(seven.top);
+      expect(mid(i)).toBeLessThan(seven.bot);
+    }
+    expect(mid(3)).toBeLessThan(seven.top);
+    expect(mid(11)).toBeGreaterThan(seven.bot);
+  });
+
+  test("at a page start, 5-line mode reveals lines 0..4 in full", () => {
+    const lay = makeLayout(10);
+    const mid = (i: number) => (lay.lines[i].span![0] + lay.lines[i].span![1]) / 2;
+    const start = computeFocusBand(lay, 0, 5);
+    for (const i of [0, 1, 2, 3, 4]) {
+      expect(mid(i)).toBeGreaterThan(start.top);
+      expect(mid(i)).toBeLessThan(start.bot);
+    }
+    expect(start.top).toBeGreaterThanOrEqual(0);
+    expect(start.bot).toBeLessThanOrEqual(PH);
+  });
+
   test("defaultLineIndex skips a leading surah cartouche on opening pages", () => {
     const opening = makeLayout(1, true);
     expect(defaultLineIndex(opening)).toBe(1);
@@ -111,7 +161,7 @@ describe("focus camera and user zoom", () => {
     expect(at175.maxPanX).toBeGreaterThan(0);
   });
 
-  test("centers even line 1 and line 15 vertically instead of clamping them to screen edges", () => {
+  test("centers the visible window vertically at page edges instead of pushing the start off screen", () => {
     const lay = makeLayout(10);
     const pw = 380;
     const ph = Math.round(pw / (PW / PH));
@@ -121,10 +171,40 @@ describe("focus camera and user zoom", () => {
     const topCam = computeFocusCamera({ W: 1440, H: 650, pw, ph, side: "r", band: topBand, userZoom: 1, word: null });
     const botCam = computeFocusCamera({ W: 1440, H: 650, pw, ph, side: "r", band: botBand, userZoom: 1, word: null });
 
-    expect(topCam.ty).toBeCloseTo(ph / 2 - (topBand.curMid / PH) * ph, 4);
-    expect(botCam.ty).toBeCloseTo(ph / 2 - (botBand.curMid / PH) * ph, 4);
+    const topMid = (topBand.top + topBand.bot) / 2;
+    const botMid = (botBand.top + botBand.bot) / 2;
+    expect(topCam.ty).toBeCloseTo(ph / 2 - (topMid / PH) * ph, 4);
+    expect(botCam.ty).toBeCloseTo(ph / 2 - (botMid / PH) * ph, 4);
+    // At the first line, the whole 3-line window (header + following lines) is on screen rather than only the header.
+    expect(topBand.bot - topBand.top).toBeGreaterThan(topBand.pitch * 2.8);
     expect(topCam.ty).toBeGreaterThan(150);
     expect(botCam.ty).toBeLessThan(-150);
+  });
+
+  test("more lines fit the stage by zooming out proportionally while keeping full line width", () => {
+    const lay = makeLayout(10);
+    const pw = 380;
+    const ph = Math.round(pw / (PW / PH));
+    const cam3 = computeFocusCamera({ W: 1440, H: 650, pw, ph, side: "r", band: computeFocusBand(lay, 7, 3), userZoom: 1, word: null });
+    const cam5 = computeFocusCamera({ W: 1440, H: 650, pw, ph, side: "r", band: computeFocusBand(lay, 7, 5), userZoom: 1, word: null });
+    const cam7 = computeFocusCamera({ W: 1440, H: 650, pw, ph, side: "r", band: computeFocusBand(lay, 7, 7), userZoom: 1, word: null });
+    expect(cam3.zoom).toBeGreaterThan(cam5.zoom);
+    expect(cam5.zoom).toBeGreaterThan(cam7.zoom);
+    // 5-line view still shows the whole line width at 100%.
+    expect((1440 - 24) / cam5.zoom).toBeGreaterThanOrEqual(pw * 0.82 - 1);
+  });
+
+  test("visibleLines options cycle 3 → 5 → 7 → 3 and normalize to a supported option", () => {
+    expect(VISIBLE_LINE_OPTIONS).toEqual([3, 5, 7]);
+    expect(stepVisibleLines(3, 1)).toBe(5);
+    expect(stepVisibleLines(5, 1)).toBe(7);
+    expect(stepVisibleLines(7, 1)).toBe(3);
+    expect(stepVisibleLines(3, -1)).toBe(7);
+    expect(normalizeVisibleLines(5)).toBe(5);
+    expect(normalizeVisibleLines(4)).toBe(3); // exact tie favors the default 3
+    expect(normalizeVisibleLines(7)).toBe(7);
+    expect(normalizeVisibleLines(Number.NaN)).toBe(3);
+    expect(normalizeVisibleLines(99)).toBe(7);
   });
 
   test("tracks active word right-to-left when user zooms past full-line width", () => {
