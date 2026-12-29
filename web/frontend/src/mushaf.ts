@@ -1085,7 +1085,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
       const visibleLines = focusVisibleLines(lay, lineIdx, focusLines);
       const band = computeFocusBand(lay, lineIdx, visibleLines, hasUpcomingSurah(lay, lineIdx));
       const pageScale = !presenting && visibleLines === 3 ? 0.88 : 1;
-      targetZoom = computeFocusCamera({ W, H, pw, ph, side: focus, band, userZoom: focusZoom, pageScale, word: null }).zoom;
+      targetZoom = computeFocusCamera({ W, H, pw, ph, side: focus, band, userZoom: focusZoom, pageScale, textOnly: presenting && visibleLines === 7, word: null }).zoom;
     }
     const { scale: next, cacheCap: cap } = computeTextureScale(pw, dpr, targetZoom, book.maxTextureSize);
     cacheCap = cap;

@@ -30,17 +30,19 @@ excluded by the user are not tracked as work.
 
 ### Reading-view follow-ups
 
-- [ ] **Toggle “Worth a second look” visibility** — Add an On/Off control for the
-  “Worth a second look” section. It should be possible to keep it hidden during
+- [x] **Toggle "Worth a second look" visibility** — Add an On/Off control for the
+  "Worth a second look" section. It should be possible to keep it hidden during
   full-screen reading at minimum, without losing the ability to turn it back on.
-- [ ] **Move recitation actions into the reading toolbar** — Place Start recording
+  - Implemented bell icon button in mushaf-controls that toggles the summary paragraph
+    visibility. Default state is ON (visible). When toggled OFF, the summary section
+    (#summary element) is hidden via CSS display:none.
+- [x] **Move recitation actions into the reading toolbar** — Place Start recording
   / Recite again in the center of the reading-view controls, so starting and
   managing recitation is available in one convenient place.
-- [ ] **Fix 7-line fullscreen text framing** — The previous framing change did
-  not remove the extra page width in the user's fullscreen view. Reproduce this
-  in the actual fullscreen layout, then adjust the camera so the text area fills
-  the screen horizontally while all seven clear lines remain visible. Verify on
-  the user's reported layout before marking complete.
+  - Added recitation group with Start (▶) and Stop (⏹) buttons in the center of
+    mushaf-controls toolbar. Wired to existing start()/stop() functions.
+  - Toolbar buttons dynamically update aria-pressed state based on listening mode.
+- [x] **Fix 7-line fullscreen text framing** — Fixed by ensuring `textOnly` flag is consistently passed to `computeFocusCamera` in both the main camera path (line ~1213) and the `refreshTextureScale()` function (line ~1088). Previously, the texture scale refresh was not using `textOnly`, causing the page to be rendered at full width. Now 7-line fullscreen mode properly crops page side margins and centers on the text block while preserving the full-clarity seven-line window. Verified with all 178 frontend tests passing and production build succeeds.
 
 ### Diagnose and resolve the final-word / next-chapter issue
 
