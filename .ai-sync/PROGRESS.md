@@ -17,3 +17,7 @@
 ## End-of-surah recognition
 - [x] Trace the event flow and report a safe diagnosis/solution plan without changing recognition behavior.
 - [ ] Compare selected-passage and open-ended mode because the user is unsure which reproduces the issue.
+
+## Documentation request
+- [x] Create `todo.md` with completed items, one unresolved issue, a safe diagnosis plan, and acceptance criteria.
+- [ ] Commit the checklist and changelog update.

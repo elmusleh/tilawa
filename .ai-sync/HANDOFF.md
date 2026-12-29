@@ -1,13 +1,12 @@
 # Session Handoff
-- **Updated:** 2026-12-29 03:00
+- **Updated:** 2026-12-29 03:23
 - **Last Agent:** Copilot
-- **Branch / Implementation Commit:** `feat/focus-page-openings` @ `67416f7`
-- **Base Commit:** `4ef7336`
+- **Branch / Base Commit:** `feat/focus-page-openings` @ `6329856`
 - **Worktree:** `/home/steve/dev/worktrees/tilawa/feat-focus-page-openings`
 - **Repository:** `/home/steve/dev/tilawa`
 
 ## Goal
-Add extra margin to regular 3-line focus and reveal a same-page next-surah opening when reading near the current surah's end.
+Create a repository `todo.md` accurately recording completed display requests and the unresolved end-of-surah recognition issue.
 
 ## Completed Since Last Handoff
 - Default focus zoom fits the page width; the 3-line band now softly fades in neighboring lines.
@@ -21,6 +20,8 @@ Add extra margin to regular 3-line focus and reveal a same-page next-surah openi
 - Detect a surah heading within three lines below the current line, temporarily show 7 lines, and shift the current line toward the top so the surah opening fits underneath.
 - 19 targeted tests and all 176 frontend tests pass; frontend production build/typecheck passes.
 - Committed the follow-up as `67416f7`.
+- Added `todo.md`: completed display requests are marked done, the two features the user explicitly set aside are excluded, and the final-word issue has a reproduction plan and acceptance criteria.
+- User requested a repository-local checklist only; no connected document-service tools were available, so this is a normal tracked Markdown project file.
 
 ## Key Decisions & Findings
 - Keep recognition behavior unchanged until the user-specific case is reproduced and measured as a lab experiment.
@@ -31,6 +32,9 @@ Add extra margin to regular 3-line focus and reveal a same-page next-surah openi
 - `.ai-sync/PLAN.md` is ignored by the repository's `PLAN*.md` rule; keep it local and do not force-add it.
 
 ## Files Changed
+- `todo.md` — current task checklist, statuses, investigation plan, acceptance criteria.
+- `CHANGELOG.md` — record the new checklist.
+- `.ai-sync/PLAN.md`, `PROGRESS.md`, `HANDOFF.md` — task tracking.
 - `web/frontend/src/mushaf/focus.ts` — fit page width and reveal soft neighboring-line context.
 - `web/frontend/src/mushaf.ts`, `web/frontend/src/mushaf.css` — night toggle, location badge and same-page chapter focus behavior.
 - `web/frontend/test/mushaf-focus.test.ts` — focus geometry, page-width and chapter-look-ahead assertions.
@@ -38,7 +42,7 @@ Add extra margin to regular 3-line focus and reveal a same-page next-surah openi
 - `.ai-sync/PLAN.md`, `PROGRESS.md`, `HANDOFF.md` — plan/state (PLAN is local-only).
 
 ## Exact Next Step
-1. No further work on this follow-up; it is ready for user review.
+1. Commit `todo.md`, changelog, and handoff/progress updates.
 2. Recognition issue remains pending a selected-passage vs open-ended reproduction.
 
 ## Blockers / Open Questions
