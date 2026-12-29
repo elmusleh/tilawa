@@ -1,7 +1,8 @@
 # Session Handoff
-- **Updated:** 2026-12-29 04:06
+- **Updated:** 2026-12-29 04:07
 - **Last Agent:** Copilot
-- **Branch / Base:** `feat/focus-page-openings` @ `d801e17`
+- **Branch:** `feat/focus-page-openings`
+- **Feature Commit:** `cac3534`
 - **Worktree:** `/home/steve/dev/worktrees/tilawa/feat-focus-page-openings`
 - **Repository:** `/home/steve/dev/tilawa`
 
@@ -13,7 +14,8 @@ In fullscreen 7-line focus, crop the page side margins and frame the text block 
 - Center the crop before active-word tracking; active-word tracking keeps its existing behavior.
 - Added camera tests for enlarged, centered framing and vertical fit.
 - Targeted tests pass (20); full frontend suite passes (25 files / 178 tests); production build/typecheck passes.
-- Updated `todo.md`, changelog, suggestions, plan, and progress; pending commit.
+- Updated `todo.md`, changelog, suggestions, plan, and progress.
+- Committed as `cac3534`.
 
 ## Key Decisions & Findings
 - Fit the clear band plus a small vertical margin, not the soft neighboring-line preview, so 7 clear lines remain visible.
@@ -29,7 +31,7 @@ In fullscreen 7-line focus, crop the page side margins and frame the text block 
 - `.ai-sync/PLAN.md`, `PROGRESS.md`, `HANDOFF.md` — task state.
 
 ## Exact Next Step
-1. Commit the verified framing change and documentation using explicit paths.
+1. No further work on the requested framing is pending.
 
 ## Blockers / Open Questions
 - None for the requested 7-line fullscreen framing.

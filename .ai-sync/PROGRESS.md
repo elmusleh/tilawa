@@ -33,4 +33,4 @@
 - [x] Fit the clear 7-line band and text block while cropping page side margins.
 - [x] Keep the crop centered before active-word tracking and preserve existing framing elsewhere.
 - [x] Run focused tests (20 passed), full frontend suite (178 passed), and production build/typecheck.
-- [ ] Commit implementation and documentation.
+- [x] Commit implementation and documentation (`cac3534`).

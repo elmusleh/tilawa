@@ -3,7 +3,7 @@
 ## Unreleased
 
 ### Added
-- **Text-focused 7-line fullscreen framing (`web/frontend`)**: Fullscreen 7-line focus now crops page side margins and centers on the text block, while preserving the full-clarity seven-line window. Verified with the full 178-test frontend suite and production build.
+- **Text-focused 7-line fullscreen framing (`web/frontend`)**: Fullscreen 7-line focus now crops page side margins and centers on the text block, while preserving the full-clarity seven-line window. Verified with the full 178-test frontend suite and production build; committed as `cac3534`.
 - **Selectable focus movement styles (`web/frontend`)**: Added a saved toolbar control to compare quick, gentle and slow-scroll movement. Camera and focus highlight move together; reduced-motion preference still takes priority. Added timing and cycling tests; all 177 frontend tests and the production build pass. Committed as `452ee28`.
 - **Gentler line-to-line movement (`web/frontend`)**: Slowed the focused camera and line highlight together for softer movement while reading; reduced-motion preferences still make the transition immediate. Added deterministic easing tests; all 177 frontend tests and the production build pass. Committed as `953eea1`.
 - **Reading-view follow-up checklist (`todo.md`)**: Documented completed reading-view requests and the evidence-led steps and acceptance criteria for investigating the unresolved final-word recognition issue; committed as `8082118`.
