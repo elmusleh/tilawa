@@ -6,7 +6,7 @@
 - [x] Add persistent monochrome night-mode toggle.
 - [x] Add Arabic surah/page/juz indicator and green page-change cue.
 - [x] Add geometry tests, update changelog/ledger, pass the full frontend suite and production build.
-- [ ] Commit the implementation and record its SHA.
+- [x] Commit the implementation (`5da0daf`) and record its SHA.
 
 ## End-of-surah recognition
 - [x] Trace the event flow and report a safe diagnosis/solution plan without changing recognition behavior.

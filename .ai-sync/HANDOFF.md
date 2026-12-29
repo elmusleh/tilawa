@@ -1,7 +1,8 @@
 # Session Handoff
-- **Updated:** 2026-12-29 02:41
+- **Updated:** 2026-12-29 02:42
 - **Last Agent:** Copilot
-- **Branch / Base Commit:** `feat/focus-page-openings` @ `ea9c188`
+- **Branch / Implementation Commit:** `feat/focus-page-openings` @ `5da0daf`
+- **Base Commit:** `ea9c188`
 - **Worktree:** `/home/steve/dev/worktrees/tilawa/feat-focus-page-openings`
 - **Repository:** `/home/steve/dev/tilawa`
 
@@ -15,6 +16,7 @@ Improve the focused reading view (page width/context, night palette, location cu
 - Traced the issue path: the UI follows only locked position events. Non-locked/lost states keep the prior page displayed; tracker docs say weak last words can wait for more consonants or a following word.
 - Confirmed memorization mode has a declared passage window; core docs say reading through the endpoint is followed in order, while a skip beyond it needs a global commit.
 - Full web suite passed (25 files / 174 tests); web typecheck/build passed. SDK build/typecheck also passed earlier.
+- Committed the reading-view improvements as `5da0daf`.
 
 ## Key Decisions & Findings
 - Keep recognition behavior unchanged until the user-specific case is reproduced and measured as a lab experiment.
@@ -30,8 +32,7 @@ Improve the focused reading view (page width/context, night palette, location cu
 - `.ai-sync/PLAN.md`, `PROGRESS.md`, `HANDOFF.md` — plan/state (PLAN is local-only).
 
 ## Exact Next Step
-1. Recheck diff and commit the reading-view improvements.
-2. Ask whether the final-word issue happens in selected-passage mode, open-ended mode, or both; then design a reproduction/experiment.
+1. Ask which recitation mode reproduces the final-word issue, then design a consent-based reproduction and lab experiment if recognition behavior needs changing.
 
 ## Blockers / Open Questions
 - None.
