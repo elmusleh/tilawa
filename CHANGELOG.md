@@ -3,7 +3,7 @@
 ## Unreleased
 
 ### Added
-- **Reading-view follow-up checklist (`todo.md`)**: Documented completed reading-view requests and the evidence-led steps and acceptance criteria for investigating the unresolved final-word recognition issue.
+- **Reading-view follow-up checklist (`todo.md`)**: Documented completed reading-view requests and the evidence-led steps and acceptance criteria for investigating the unresolved final-word recognition issue; committed as `8082118`.
 - **Regular 3-line framing and same-page surah preview (`web/frontend`)**: Outside presentation fullscreen, the default 3-line view now leaves a little more room around the page; fullscreen and 5/7-line selections retain their existing framing. Near a surah ending, the focus window temporarily expands and shifts upward to reveal the next surah's title, basmala and opening text on the same page. Verified with the full 176-test frontend suite and production build; committed as `67416f7`.
 - **Page-width focus, softer surrounding context, night reading and location cue (`web/frontend`)**: The focused page now fits the screen width at the default zoom, the mask softly reveals a little of the neighboring lines, and a saved black-and-white night toggle inverts only the book canvas. A large Arabic surah/page/juz label tracks the current focus and briefly highlights page changes in green. Verified with the full 174-test frontend suite and production build.
 - **Recognition follow-up**: No end-of-surah tracker behavior was changed; the issue needs comparison of selected-passage and open-ended recitation before a model change or next-verse preview is chosen.

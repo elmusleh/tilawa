@@ -1,7 +1,8 @@
 # Session Handoff
-- **Updated:** 2026-12-29 03:23
+- **Updated:** 2026-12-29 03:24
 - **Last Agent:** Copilot
-- **Branch / Base Commit:** `feat/focus-page-openings` @ `6329856`
+- **Branch / Documentation Commit:** `feat/focus-page-openings` @ `8082118`
+- **Base Commit:** `6329856`
 - **Worktree:** `/home/steve/dev/worktrees/tilawa/feat-focus-page-openings`
 - **Repository:** `/home/steve/dev/tilawa`
 
@@ -22,6 +23,7 @@ Create a repository `todo.md` accurately recording completed display requests an
 - Committed the follow-up as `67416f7`.
 - Added `todo.md`: completed display requests are marked done, the two features the user explicitly set aside are excluded, and the final-word issue has a reproduction plan and acceptance criteria.
 - User requested a repository-local checklist only; no connected document-service tools were available, so this is a normal tracked Markdown project file.
+- Committed the checklist as `8082118`.
 
 ## Key Decisions & Findings
 - Keep recognition behavior unchanged until the user-specific case is reproduced and measured as a lab experiment.
@@ -42,8 +44,7 @@ Create a repository `todo.md` accurately recording completed display requests an
 - `.ai-sync/PLAN.md`, `PROGRESS.md`, `HANDOFF.md` — plan/state (PLAN is local-only).
 
 ## Exact Next Step
-1. Commit `todo.md`, changelog, and handoff/progress updates.
-2. Recognition issue remains pending a selected-passage vs open-ended reproduction.
+1. No further work on the TODO request. The final-word investigation is pending a selected-passage vs open-ended reproduction.
 
 ## Blockers / Open Questions
 - Need a user reproduction or evidence from both modes to distinguish the detector from display behavior.

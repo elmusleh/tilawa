@@ -20,4 +20,4 @@
 
 ## Documentation request
 - [x] Create `todo.md` with completed items, one unresolved issue, a safe diagnosis plan, and acceptance criteria.
-- [ ] Commit the checklist and changelog update.
+- [x] Commit the checklist and changelog update (`8082118`).
