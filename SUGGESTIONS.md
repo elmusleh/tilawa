@@ -207,3 +207,38 @@
    - **How:** Add a short-lived high-contrast label or outline that respects reduced-motion settings and screen readers.
    - **Status:** ⏳ Unimplemented
    - **Reason Deferred:** Existing focus highlighting already identifies the active line; validate it with the movement presets first.
+
+32. **Choose fullscreen page framing** — Priority 54% (Nice to have) [Professionalism]
+   - **What:** Let readers switch fullscreen reading between full-page and text-focused framing.
+   - **Why:** Some readers may want to see page edges for orientation while others prefer larger text.
+   - **How:** Add a two-state framing control and keep the selected mode separate from user zoom.
+   - **Status:** ⏳ Unimplemented
+   - **Reason Deferred:** The current 7-line fullscreen text crop should be tried before adding another display control.
+
+33. **Apply text-focused framing to 5-line fullscreen** — Priority 51% (Nice to have) [Professionalism]
+   - **What:** Offer the same optional side-margin crop when fullscreen focus shows five lines.
+   - **Why:** Readers using five lines may also want larger text without switching to seven.
+   - **How:** Reuse the text-band fit calculation and verify the full five-line band at short viewport heights.
+   - **Status:** ⏳ Unimplemented
+   - **Reason Deferred:** The user specifically requested seven-line fullscreen; keep other line counts unchanged until feedback.
+
+34. **Expose the current framing mode accessibly** — Priority 48% (Nice to have) [Best practices]
+   - **What:** Announce whether fullscreen is showing full-page or text-focused framing.
+   - **Why:** Readers using assistive technology or keyboard controls can understand why the page edges are hidden.
+   - **How:** Add a localized accessible description that updates when the framing mode changes.
+   - **Status:** ⏳ Unimplemented
+   - **Reason Deferred:** Text-focused framing is currently automatic only for fullscreen seven-line mode.
+
+35. **Preview fullscreen crop before reciting** — Priority 45% (Nice to have) [Professionalism]
+   - **What:** Show a short preview of the fullscreen text crop before starting a recitation.
+   - **Why:** Readers can confirm that their display size keeps the desired lines in view.
+   - **How:** Add a preview action that uses the same camera calculation without changing the saved reading position.
+   - **Status:** ⏳ Unimplemented
+   - **Reason Deferred:** The fullscreen view itself can be used to evaluate the new framing without an extra step.
+
+36. **Offer text-focused framing in portrait fullscreen** — Priority 42% (Nice to have) [Best practices]
+   - **What:** Check and tune text-focused framing for narrow portrait screens.
+   - **Why:** A crop that works on a wide monitor may feel too close or clip text on a phone.
+   - **How:** Test representative portrait sizes and cap the crop based on the visible line band and text block.
+   - **Status:** ⏳ Unimplemented
+   - **Reason Deferred:** The camera fit is bounded by available height; test the requested 7-line mode on the user's display first.

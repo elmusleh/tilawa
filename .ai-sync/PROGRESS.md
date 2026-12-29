@@ -28,3 +28,9 @@
 - [x] Test mode cycling and that movement speeds differ.
 - [x] Run focused tests (19 passed), full frontend suite (177 passed), and production build/typecheck.
 - [x] Commit implementation and documentation (`452ee28`).
+
+## Text-focused 7-line fullscreen
+- [x] Fit the clear 7-line band and text block while cropping page side margins.
+- [x] Keep the crop centered before active-word tracking and preserve existing framing elsewhere.
+- [x] Run focused tests (20 passed), full frontend suite (178 passed), and production build/typecheck.
+- [ ] Commit implementation and documentation.

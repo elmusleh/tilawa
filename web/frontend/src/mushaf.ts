@@ -1182,6 +1182,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
         band,
         userZoom: focusZoom,
         pageScale: !presenting && visibleLines === 3 ? 0.88 : 1,
+        textOnly: presenting && visibleLines === 7,
         word: manualOverride ? null : wordOnPage,
         manualPanX: manualOverride || !wordOnPage ? manualPanX : undefined,
       });

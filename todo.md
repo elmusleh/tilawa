@@ -25,6 +25,9 @@ excluded by the user are not tracked as work.
 - [x] **Selectable movement styles** — Let readers compare quick, gentle, and
   slow-scroll movement from the reading toolbar; save the selection locally and
   continue to honor reduced-motion settings.
+- [x] **Text-focused 7-line fullscreen framing** — In fullscreen 7-line mode,
+  crop the page side margins and center on the text while keeping the clear
+  seven-line band in view.
 
 ## Still to do
 

@@ -235,6 +235,8 @@ export interface FocusCameraInput {
   userZoom: number;
   /** Optional scale applied after fitting; below 1 leaves more breathing room around the page. */
   pageScale?: number;
+  /** Fit the clear reading band and text block, allowing the soft outside preview and page margins to crop. */
+  textOnly?: boolean;
   /** Current recited word on the active page (for RTL horizontal auto-pan when zoomed past full-line width). */
   word: Word | null;
   /** Optional manual horizontal pan offset in world units (when user drags horizontally while deeply zoomed). */
@@ -266,10 +268,12 @@ export function computeFocusCamera(input: FocusCameraInput): FocusCameraResult {
 
   const safeW = Math.max(120, W - 24);
   const safeH = Math.max(120, H - 56);
-  // Fit the fully visible band, its soft neighboring-line preview, and breathing room for the HUD.
+  // In text-only framing, preserve the clear band and fit the Quran text block instead of the full page.
   const bandSpan = band.bot - band.top;
-  const heightFrac = Math.max(band.pitch * 3.85, bandSpan + band.pitch * 0.6 + band.feather * 2) / PH;
-  const zW = safeW / pw;
+  const heightFrac = input.textOnly
+    ? (bandSpan + band.pitch * 0.3) / PH
+    : Math.max(band.pitch * 3.85, bandSpan + band.pitch * 0.6 + band.feather * 2) / PH;
+  const zW = safeW / (pw * (input.textOnly ? 0.776 : 1));
   const zH = safeH / (ph * heightFrac);
   const baseZoom = Math.max(1, Math.min(zW, zH));
   const zoom = baseZoom * userZoom * pageScale;
@@ -288,6 +292,8 @@ export function computeFocusCamera(input: FocusCameraInput): FocusCameraResult {
       tx = clamp(wordWorldX - rtlLookAhead, pageCenterX - maxPanX, pageCenterX + maxPanX);
     } else if (input.manualPanX !== undefined) {
       tx = clamp(pageCenterX + input.manualPanX, pageCenterX - maxPanX, pageCenterX + maxPanX);
+    } else if (input.textOnly) {
+      tx = pageCenterX;
     } else {
       // Without an active word, anchor toward the right side (start of Arabic lines).
       tx = pageCenterX + maxPanX;

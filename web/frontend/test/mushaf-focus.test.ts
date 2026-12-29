@@ -252,6 +252,21 @@ describe("focus camera and user zoom", () => {
     expect(1440 / regular.zoom).toBeGreaterThan(1440 / fullscreen.zoom);
   });
 
+  test("text-only framing crops page margins and centers the text block in 7-line fullscreen", () => {
+    const lay = makeLayout(10);
+    const band = computeFocusBand(lay, 7, 7);
+    const shared = { W: 1440, H: 900, pw: 380, ph: Math.round(380 / (PW / PH)), side: "r" as const, band, userZoom: 1, word: null };
+    const fullPage = computeFocusCamera(shared);
+    const textOnly = computeFocusCamera({ ...shared, textOnly: true });
+
+    expect(textOnly.zoom).toBeGreaterThan(fullPage.zoom);
+    expect(textOnly.tx).toBeCloseTo(shared.pw / 2, 4);
+    expect((shared.W - 24) / textOnly.zoom).toBeLessThan(shared.pw);
+    expect(textOnly.ty).toBeCloseTo(fullPage.ty, 4);
+    const heightFitZoom = (shared.H - 56) / (shared.ph * (band.bot - band.top + band.pitch * 0.3) / PH);
+    expect(textOnly.zoom).toBeLessThanOrEqual(heightFitZoom + 1e-8);
+  });
+
   test("more lines fit the stage by zooming out proportionally while keeping full line width", () => {
     const lay = makeLayout(10);
     const pw = 380;
