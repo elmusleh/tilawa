@@ -1,8 +1,13 @@
 # Progress
 
-- [x] Automatically show at least five lines at page and surah openings while preserving the saved 3/5/7 preference.
-- [x] Add tests for page starts, chapter starts, and returning to the selected line count.
-- [x] Update changelog and remove the completed suggestion from the ledger.
-- [x] Run focused tests and build/typecheck the local SDK dependency.
-- [x] Rerun the web build/typecheck.
-- [x] Commit the finished change and record the commit.
+## Reading-view improvements
+- [x] Fit the page width in 3-line focus while keeping useful vertical context.
+- [x] Show a little of the neighboring lines above and below the focus band.
+- [x] Add persistent monochrome night-mode toggle.
+- [x] Add Arabic surah/page/juz indicator and green page-change cue.
+- [x] Add geometry tests, update changelog/ledger, pass the full frontend suite and production build.
+- [ ] Commit the implementation and record its SHA.
+
+## End-of-surah recognition
+- [x] Trace the event flow and report a safe diagnosis/solution plan without changing recognition behavior.
+- [ ] Confirm which app mode reproduces the issue before designing a manual preview or recognition change.

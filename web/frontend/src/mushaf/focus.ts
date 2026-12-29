@@ -70,8 +70,6 @@ export interface FocusBand {
   feather: number;
   /** Half-height of the active line highlight in page units. */
   lineHalf: number;
-  /** Text horizontal span fraction of PW (including comfortable margins). */
-  textSpanFrac: number;
   /** Normalized UV coordinates (0..1) for the WebGL shader. */
   uvTop: number;
   uvBot: number;
@@ -131,7 +129,6 @@ export function findLineIndex(
 export function computeFocusBand(lay: Layout | null, rawLineIndex: number, visibleLines: number = 3): FocusBand {
   const opening = lay?.opening ?? false;
   const slot = opening ? (1110 - 470) / 8 : (1328 - 142) / 15;
-  const textSpanFrac = opening ? 0.66 : 0.82;
   const want = Math.max(1, Math.round(Number.isFinite(visibleLines) ? visibleLines : 3));
 
   if (!lay || !lay.lines.length) {
@@ -148,7 +145,6 @@ export function computeFocusBand(lay: Layout | null, rawLineIndex: number, visib
       bot,
       feather,
       lineHalf,
-      textSpanFrac,
       uvTop: top / PH,
       uvBot: bot / PH,
       uvFeather: feather / PH,
@@ -178,7 +174,7 @@ export function computeFocusBand(lay: Layout | null, rawLineIndex: number, visib
   const botPad = botIdx === n - 1 ? 0.48 : 0.44;
   const top = Math.max(0, lineMid(topIdx) - pitch * topPad);
   const bot = Math.min(PH, lineMid(botIdx) + pitch * botPad);
-  const feather = pitch * 0.12;
+  const feather = pitch * 0.78;
   const lineHalf = pitch * 0.46;
 
   return {
@@ -189,7 +185,6 @@ export function computeFocusBand(lay: Layout | null, rawLineIndex: number, visib
     bot,
     feather,
     lineHalf,
-    textSpanFrac,
     uvTop: top / PH,
     uvBot: bot / PH,
     uvFeather: feather / PH,
@@ -227,8 +222,8 @@ export interface FocusCameraResult {
 
 /**
  * Computes camera zoom and position for focus mode.
- * At userZoom = 1.0, the full line fills the stage width while all visible lines fit vertically.
- * Above 1.0, the text grows larger and smoothly pans horizontally (with RTL look-ahead) to follow the active word.
+ * At userZoom = 1.0, the page fits the stage width while the visible lines and their soft preview fit vertically.
+ * Above 1.0, the page grows larger and smoothly pans horizontally (with RTL look-ahead) to follow the active word.
  */
 export function computeFocusCamera(input: FocusCameraInput): FocusCameraResult {
   const { W, H, pw, ph, side, band, word } = input;
@@ -236,20 +231,17 @@ export function computeFocusCamera(input: FocusCameraInput): FocusCameraResult {
 
   const safeW = Math.max(120, W - 24);
   const safeH = Math.max(120, H - 56);
-  // Visible band + top/bottom feather + breathing room for place header and floating toolbar.
-  // The 3-line baseline (3.85 pitches) is kept so the default window's zoom is unchanged; a taller
-  // window (5 or 7 lines) settles slightly further out so every line still fits without clipping.
+  // Fit the fully visible band, its soft neighboring-line preview, and breathing room for the HUD.
   const bandSpan = band.bot - band.top;
   const heightFrac = Math.max(band.pitch * 3.85, bandSpan + band.pitch * 0.6 + band.feather * 2) / PH;
-  const zW = safeW / (pw * band.textSpanFrac);
+  const zW = safeW / pw;
   const zH = safeH / (ph * heightFrac);
   const baseZoom = Math.max(1, Math.min(zW, zH));
   const zoom = baseZoom * userZoom;
 
   const pageCenterX = side === "r" ? pw / 2 : -pw / 2;
   const visW = W / zoom;
-  const textWorldW = pw * band.textSpanFrac;
-  const maxPanX = Math.max(0, (textWorldW - visW) / 2);
+  const maxPanX = Math.max(0, (pw - visW) / 2);
 
   let tx = pageCenterX;
   if (maxPanX > 0.5) {

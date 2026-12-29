@@ -62,9 +62,11 @@ describe("3-line focus band", () => {
     expect(mid(6)).toBeLessThan(band.bot);
     expect(mid(7)).toBeLessThan(band.bot);
 
-    // Lines 4 and 8 (two lines away, including their descenders/ascenders) are completely faded out.
-    expect(mid(4) + band.pitch * 0.42).toBeLessThanOrEqual(band.top - band.feather + 1);
-    expect(mid(8) - band.pitch * 0.42).toBeGreaterThanOrEqual(band.bot + band.feather - 1);
+    // Lines 4 and 8 remain as the soft preview; lines 3 and 9 are fully faded out.
+    expect(mid(3) + band.pitch * 0.42).toBeLessThanOrEqual(band.top - band.feather + 1);
+    expect(mid(9) - band.pitch * 0.42).toBeGreaterThanOrEqual(band.bot + band.feather - 1);
+    // The wider feather leaves a small, soft preview of the neighboring lines.
+    expect(band.feather).toBeCloseTo(band.pitch * 0.78, 4);
   });
 
   test("handles first and last lines of a page cleanly without going out of bounds", () => {
@@ -174,6 +176,7 @@ describe("focus camera and user zoom", () => {
 
     const at100 = computeFocusCamera({ W: 1440, H: 650, pw, ph, side: "r", band, userZoom: 1.0, word: null });
     expect(at100.zoom).toBeGreaterThan(3.5);
+    expect((1440 - 24) / at100.zoom).toBeCloseTo(pw, 0);
     expect(at100.tx).toBeCloseTo(pw / 2, 3);
     // Centers the current line vertically (line 7 is the exact middle of 0..14).
     expect(Math.abs(at100.ty)).toBeLessThan(1);

@@ -1,38 +1,37 @@
 # Session Handoff
-- **Updated:** 2026-12-29 02:17
+- **Updated:** 2026-12-29 02:41
 - **Last Agent:** Copilot
-- **Branch / Implementation Commit:** `feat/focus-page-openings` @ `fb6d7ce`
-- **Base Commit:** `ae1b984`
+- **Branch / Base Commit:** `feat/focus-page-openings` @ `ea9c188`
 - **Worktree:** `/home/steve/dev/worktrees/tilawa/feat-focus-page-openings`
 - **Repository:** `/home/steve/dev/tilawa`
 
 ## Goal
-Improve 3-line focus at page and chapter openings by temporarily showing more context without changing the saved line-count preference.
+Improve the focused reading view (page width/context, night palette, location cue) and investigate end-of-surah recognition without risking unmeasured tracker changes.
 
 ## Completed Since Last Handoff
-- Added temporary 5-line focus at the first two page lines and around a surah title/basmala plus its first two text lines.
-- Wired the effective line count into focus rendering and texture sizing; saved preferences remain unchanged.
-- Added focused coverage; all 16 `mushaf-focus` tests pass.
-- Built and typechecked `@tilawa/core`; the frontend typecheck and production build pass.
-- Updated the changelog and removed the implemented suggestion from the ledger.
-- Committed the implementation locally as `fb6d7ce`.
+- Default focus zoom fits the page width; the 3-line band now softly fades in neighboring lines.
+- Added a persisted monochrome night-reading toggle that inverts only the book canvas.
+- Added an Arabic surah/page/juz badge; the page number turns green briefly on a page change.
+- Traced the issue path: the UI follows only locked position events. Non-locked/lost states keep the prior page displayed; tracker docs say weak last words can wait for more consonants or a following word.
+- Confirmed memorization mode has a declared passage window; core docs say reading through the endpoint is followed in order, while a skip beyond it needs a global commit.
+- Full web suite passed (25 files / 174 tests); web typecheck/build passed. SDK build/typecheck also passed earlier.
 
 ## Key Decisions & Findings
-- Keep the selected 3/5/7 value persistent and expand the effective window to at least 5 only around page/surah openings.
-- Project plan files were not present in the checkout or the documented private-plan location.
-- The frontend build initially reported SDK type mismatches; building the local SDK resolved the dependency prerequisite.
-- The task-local `.ai-sync/PLAN.md` is intentionally ignored by the repository's `PLAN*.md` rule; do not force-add it.
+- Keep recognition behavior unchanged until the user-specific case is reproduced and measured as a lab experiment.
+- To distinguish UI display from listener/tracker/checker issues, compare the last locked `PositionEvent` with the last audible word and (if needed) `session.evidence()`. Evidence capture requires `recordEvidence: true` and retains 16 kHz audio in memory.
+- A visual next-verse prompt can help the reader continue but cannot itself tell the model that the previous word was completed; ask which recitation mode reproduces the issue before deciding on this UX.
+- `.ai-sync/PLAN.md` is ignored by the repository's `PLAN*.md` rule; keep it local and do not force-add it.
 
 ## Files Changed
-- `web/frontend/src/mushaf/focus.ts` — derive temporary effective line count.
-- `web/frontend/src/mushaf.ts` — apply expansion and explain it accessibly.
-- `web/frontend/test/mushaf-focus.test.ts` — cover page/chapter boundaries and chosen preferences.
-- `CHANGELOG.md`, `SUGGESTIONS.md` — record the change and remove the completed suggestion.
-- `.ai-sync/HANDOFF.md`, `.ai-sync/PROGRESS.md` — tracked handoff and completion state.
-- `.ai-sync/PLAN.md` — local-only task plan; intentionally ignored.
+- `web/frontend/src/mushaf/focus.ts` — fit page width and reveal soft neighboring-line context.
+- `web/frontend/src/mushaf.ts`, `web/frontend/src/mushaf.css` — night toggle and location badge.
+- `web/frontend/test/mushaf-focus.test.ts` — focus geometry and page-width assertions.
+- `CHANGELOG.md`, `SUGGESTIONS.md` — release note and updated ideas ledger.
+- `.ai-sync/PLAN.md`, `PROGRESS.md`, `HANDOFF.md` — plan/state (PLAN is local-only).
 
 ## Exact Next Step
-1. No further implementation work; the branch is ready for user review.
+1. Recheck diff and commit the reading-view improvements.
+2. Ask whether the final-word issue happens in selected-passage mode, open-ended mode, or both; then design a reproduction/experiment.
 
 ## Blockers / Open Questions
 - None.
