@@ -1,5 +1,5 @@
 # Session Handoff
-- **Updated:** 2026-12-29 02:42
+- **Updated:** 2026-12-29 02:43
 - **Last Agent:** Copilot
 - **Branch / Implementation Commit:** `feat/focus-page-openings` @ `5da0daf`
 - **Base Commit:** `ea9c188`
@@ -21,7 +21,8 @@ Improve the focused reading view (page width/context, night palette, location cu
 ## Key Decisions & Findings
 - Keep recognition behavior unchanged until the user-specific case is reproduced and measured as a lab experiment.
 - To distinguish UI display from listener/tracker/checker issues, compare the last locked `PositionEvent` with the last audible word and (if needed) `session.evidence()`. Evidence capture requires `recordEvidence: true` and retains 16 kHz audio in memory.
-- A visual next-verse prompt can help the reader continue but cannot itself tell the model that the previous word was completed; ask which recitation mode reproduces the issue before deciding on this UX.
+- A visual next-verse prompt can help the reader continue but cannot itself tell the model that the previous word was completed; compare both recitation modes before deciding on this UX.
+- User is unsure which mode reproduces it. Compare one selected-passage run with one open-ended run; obtain consent before enabling evidence recording because it retains audio in memory.
 - `.ai-sync/PLAN.md` is ignored by the repository's `PLAN*.md` rule; keep it local and do not force-add it.
 
 ## Files Changed
@@ -32,7 +33,8 @@ Improve the focused reading view (page width/context, night palette, location cu
 - `.ai-sync/PLAN.md`, `PROGRESS.md`, `HANDOFF.md` — plan/state (PLAN is local-only).
 
 ## Exact Next Step
-1. Ask which recitation mode reproduces the final-word issue, then design a consent-based reproduction and lab experiment if recognition behavior needs changing.
+1. Reproduce the final-word issue in selected-passage and open-ended modes; compare last locked position and recognized evidence with the spoken last word.
+2. If a tracker/checker change is needed, create and score a lab experiment; otherwise consider an explicitly reader-controlled next-verse preview.
 
 ## Blockers / Open Questions
-- None.
+- Need a user reproduction or evidence from both modes to distinguish the detector from display behavior.

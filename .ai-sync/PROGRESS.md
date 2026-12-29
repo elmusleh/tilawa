@@ -10,4 +10,4 @@
 
 ## End-of-surah recognition
 - [x] Trace the event flow and report a safe diagnosis/solution plan without changing recognition behavior.
-- [ ] Confirm which app mode reproduces the issue before designing a manual preview or recognition change.
+- [ ] Compare selected-passage and open-ended mode because the user is unsure which reproduces the issue.
