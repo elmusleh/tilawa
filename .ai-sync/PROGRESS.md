@@ -27,4 +27,4 @@
 - [x] Add deterministic tests for the easing behavior.
 - [x] Run focused frontend tests (19 passed) and production build/typecheck.
 - [x] Run full frontend tests (25 files / 177 tests).
-- [ ] Commit implementation and documentation.
+- [x] Commit implementation and documentation (`953eea1`).
