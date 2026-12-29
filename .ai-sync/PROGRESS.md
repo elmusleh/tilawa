@@ -21,3 +21,10 @@
 ## Documentation request
 - [x] Create `todo.md` with completed items, one unresolved issue, a safe diagnosis plan, and acceptance criteria.
 - [x] Commit the checklist and changelog update (`8082118`).
+
+## Gentler line movement
+- [x] Ease the focus camera and line highlight together; keep reduced-motion transitions immediate.
+- [x] Add deterministic tests for the easing behavior.
+- [x] Run focused frontend tests (19 passed) and production build/typecheck.
+- [x] Run full frontend tests (25 files / 177 tests).
+- [ ] Commit implementation and documentation.

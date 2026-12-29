@@ -47,12 +47,12 @@
    - **Status:** ⏳ Unimplemented
    - **Reason Deferred:** The accessible control label already describes the automatic expansion; a visible hint can be added if readers find the change surprising.
 
-8. **Respect reduced-motion settings** — Priority 52% (Nice to have) [Best practices]
-   - **What:** Reduce or disable page-turn and focus-window animations when the device requests reduced motion.
+8. **Respect reduced-motion settings for page turns** — Priority 52% (Nice to have) [Best practices]
+   - **What:** Reduce or disable page-turn animations when the device requests reduced motion.
    - **Why:** This makes long reading sessions more comfortable for people sensitive to motion.
    - **How:** Read `prefers-reduced-motion` in the view layer and use shorter or immediate transitions while keeping the same final page and focus positions.
    - **Status:** ⏳ Unimplemented
-   - **Reason Deferred:** The current request is about visible reading context, not animation preferences.
+   - **Reason Deferred:** Focus line movement now follows reduced-motion preferences; page-turn animation remains a separate behavior.
 
 9. **Offer a keyboard-shortcut reference** — Priority 48% (Nice to have) [Best practices]
    - **What:** Add a compact, localized help panel listing the reading controls and their keyboard shortcuts.
@@ -144,3 +144,38 @@
    - **How:** Store two zoom preferences and switch between them when presentation mode starts or ends.
    - **Status:** ⏳ Unimplemented
    - **Reason Deferred:** The request changes only the automatic framing, not the existing user-controlled zoom preference.
+
+22. **Choose a focus-motion pace** — Priority 64% (Nice to have) [Professionalism]
+   - **What:** Offer a small set of gentle, standard, and immediate movement speeds.
+   - **Why:** A single smooth pace may not feel comfortable for every reader or screen.
+   - **How:** Add a simple preference that selects the transition time constant and keep reduced-motion immediate.
+   - **Status:** ⏳ Unimplemented
+   - **Reason Deferred:** The new gentle default should be tried before adding another reading control.
+
+23. **Bookmark a verse for later** — Priority 61% (Nice to have) [Professionalism]
+   - **What:** Let readers save several named Quran locations, not just resume one last location.
+   - **Why:** Multiple bookmarks make it easier to return to study or memorization passages.
+   - **How:** Add an explicit bookmark action on the current location and a small list for opening or removing saved locations.
+   - **Status:** ⏳ Unimplemented
+   - **Reason Deferred:** Bookmark storage and its privacy expectations need a separate design.
+
+24. **Show progress through a selected passage** — Priority 55% (Nice to have) [Best practices]
+   - **What:** Show how far the locked reading position has progressed within the selected passage.
+   - **Why:** A simple progress cue helps readers see how much remains without changing the Quran display.
+   - **How:** Compare the locked ayah with the selected start and end, and present a small accessible progress indicator.
+   - **Status:** ⏳ Unimplemented
+   - **Reason Deferred:** The current location badge shows where the reader is, but passage progress needs a distinct, non-distracting design.
+
+25. **Return to the live recitation position** — Priority 53% (Nice to have) [Professionalism]
+   - **What:** Add a control to resume automatic following after manually browsing other lines.
+   - **Why:** A reader can inspect nearby text without losing an easy way back to the currently detected position.
+   - **How:** Keep the manual focus position separate from the latest locked position and add a clearly labeled return action.
+   - **Status:** ⏳ Unimplemented
+   - **Reason Deferred:** Manual navigation and active-recitation behavior should be validated before adding another control.
+
+26. **Save separate portrait and landscape layouts** — Priority 41% (Optional) [Best practices]
+   - **What:** Remember different zoom and line-count preferences for portrait and landscape screens.
+   - **Why:** The best reading layout can differ between a phone held upright and a wide monitor.
+   - **How:** Store a small preference per orientation and switch only when the screen orientation changes.
+   - **Status:** ⏳ Unimplemented
+   - **Reason Deferred:** Existing responsive framing should be used and observed before adding orientation-specific settings.

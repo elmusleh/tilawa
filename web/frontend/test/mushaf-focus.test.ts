@@ -9,6 +9,7 @@ const {
   computeFocusCamera,
   computeTextureScale,
   defaultLineIndex,
+  focusTransitionFactor,
   focusVisibleLines,
   findLineIndex,
   hasUpcomingSurah,
@@ -49,6 +50,15 @@ function makeLayout(page: number, opening = false): Layout {
 }
 
 describe("3-line focus band", () => {
+  test("eases line movement gently and honors reduced-motion preferences", () => {
+    const oneFrame = focusTransitionFactor(16, false);
+    expect(oneFrame).toBeGreaterThan(0);
+    expect(oneFrame).toBeLessThan(0.1);
+    expect(focusTransitionFactor(360, false)).toBeCloseTo(1 - Math.exp(-1), 5);
+    expect(focusTransitionFactor(16, true)).toBe(1);
+    expect(focusTransitionFactor(-1, false)).toBe(0);
+  });
+
   test("frames strictly 1 line before, the current line, and 1 line after on a 15-line page", () => {
     const lay = makeLayout(10);
     const band = computeFocusBand(lay, 6);

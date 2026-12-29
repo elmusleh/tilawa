@@ -19,6 +19,9 @@ excluded by the user are not tracked as work.
   changes, so an unexpected jump is easier to notice.
 - [x] **Automatic opening context** — Temporarily reveal extra lines at page and
   surah openings while preserving the reader's saved 3/5/7-line choice.
+- [x] **Gentler line-to-line movement** — Ease the focused page and line highlight
+  into their new positions more slowly during reading, while keeping transitions
+  immediate when reduced motion is enabled.
 
 ## Still to do
 

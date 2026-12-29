@@ -12,6 +12,13 @@ export const ZOOM_STOPS = [0.6, 0.75, 0.9, 1.0, 1.15, 1.3, 1.5, 1.75, 2.0, 2.25,
 export const MIN_ZOOM = 0.5;
 export const MAX_ZOOM = 2.5;
 
+const FOCUS_TRANSITION_MS = 360;
+
+/** Returns the per-frame easing factor for calm focus movement, or an immediate step for reduced motion. */
+export function focusTransitionFactor(dt: number, reducedMotion: boolean): number {
+  return reducedMotion ? 1 : 1 - Math.exp(-Math.max(0, dt) / FOCUS_TRANSITION_MS);
+}
+
 /** How many lines the focus view can show at once (odd, so one line stays centered). */
 export const VISIBLE_LINE_OPTIONS = [3, 5, 7] as const;
 export type VisibleLines = (typeof VISIBLE_LINE_OPTIONS)[number];

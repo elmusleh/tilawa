@@ -21,6 +21,7 @@ import {
   computeFocusCamera,
   computeTextureScale,
   defaultLineIndex,
+  focusTransitionFactor,
   focusVisibleLines,
   findLineIndex,
   hasUpcomingSurah,
@@ -1166,7 +1167,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
       yaw = 0;
       targetFocusMix = 1;
       leaning = true;
-      const kBand = reduced || !focusBandAnim.ready || focusBandAnim.page !== p ? 1 : 1 - Math.exp(-dt / 180);
+      const kBand = !focusBandAnim.ready || focusBandAnim.page !== p ? 1 : focusTransitionFactor(dt, reduced);
       focusBandAnim.top += (band.uvTop - focusBandAnim.top) * kBand;
       focusBandAnim.bot += (band.uvBot - focusBandAnim.bot) * kBand;
       focusBandAnim.feather += (band.uvFeather - focusBandAnim.feather) * kBand;
@@ -1203,7 +1204,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
 
     root.classList.toggle("leaning", leaning);
     const kc = reduced ? 1 : 1 - Math.exp(-dt / (searching ? 380 : 170));
-    const ky = reduced ? 1 : 1 - Math.exp(-dt / (focusedNow ? 200 : 420));
+    const ky = focusedNow ? focusTransitionFactor(dt, reduced) : reduced ? 1 : 1 - Math.exp(-dt / 420);
     if (pan?.mode === "page") cam.x = clamp(pan.base - pan.dx / cam.zoom, -pw / 2, pw / 2);
     else cam.x += (tx - cam.x) * kc;
     cam.zoom += (zoom - cam.zoom) * kc;
