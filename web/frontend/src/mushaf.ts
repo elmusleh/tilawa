@@ -21,12 +21,14 @@ import {
   computeFocusCamera,
   computeTextureScale,
   defaultLineIndex,
+  FOCUS_MOTION_MODES,
   focusTransitionFactor,
   focusVisibleLines,
   findLineIndex,
   hasUpcomingSurah,
   MAX_ZOOM,
   MIN_ZOOM,
+  stepFocusMotionMode,
   normalizeVisibleLines,
   stepVisibleLines,
   stepZoomLevel,
@@ -308,6 +310,13 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
   const PREF_AWAKE = "tilawa:mushaf-awake";
   const PREF_LINES = "tilawa:mushaf-lines";
   const PREF_NIGHT_INK = "tilawa:mushaf-night-ink";
+  const PREF_FOCUS_MOTION = "tilawa:mushaf-focus-motion";
+  const loadFocusMotion = (): (typeof FOCUS_MOTION_MODES)[number] => {
+    try {
+      const saved = localStorage.getItem(PREF_FOCUS_MOTION);
+      return FOCUS_MOTION_MODES.find((option) => option === saved) ?? "gentle";
+    } catch { return "gentle"; }
+  };
   const loadLines = (): VisibleLines => {
     try { return normalizeVisibleLines(Number(localStorage.getItem(PREF_LINES)) || 3); } catch { return 3; }
   };
@@ -329,6 +338,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
   let viewMode: ViewMode = loadMode();
   let focusZoom = loadZoom();
   let focusLines: VisibleLines = loadLines();
+  let focusMotion = loadFocusMotion();
   let bookZoom = 1;
   let keepAwake = loadAwake();
   let nightInk = loadNightInk();
@@ -403,6 +413,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     </div>
     <span class="mushaf-sep mushaf-line-only" aria-hidden="true"></span>
     <button type="button" class="mushaf-line-only mushaf-lines-val" data-lines aria-label="${t("Lines shown", "عدد الأسطر المعروضة")}" title="${t("Lines shown: 3, 5 or 7 (L)", "عدد الأسطر المعروضة: ٣ أو ٥ أو ٧ (L)")}">3</button>
+    <button type="button" class="mushaf-line-only mushaf-motion-val" data-motion aria-label="${t("Movement style", "أسلوب الحركة")}">Gentle</button>
     <span class="mushaf-sep" aria-hidden="true"></span>
     <button type="button" data-night aria-pressed="false" aria-label="${t("Night reading: black and white", "القراءة الليلية: أبيض وأسود")}" title="${t("Toggle black-and-white night reading", "تبديل القراءة الليلية بالأبيض والأسود")}">◐</button>
     <button type="button" data-awake aria-pressed="true" aria-label="${t("Keep screen awake", "إبقاء الشاشة مضاءة")}" title="${t("Keep screen awake while reading", "إبقاء الشاشة مضاءة أثناء القراءة")}">${ICON_AWAKE}<span class="mushaf-awake-label">${t("Awake", "مضاءة")}</span></button>
@@ -474,6 +485,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
   const btnLinePrev = controls.querySelector<HTMLButtonElement>('[data-line="prev"]')!;
   const btnLineNext = controls.querySelector<HTMLButtonElement>('[data-line="next"]')!;
   const btnLines = controls.querySelector<HTMLButtonElement>("[data-lines]")!;
+  const btnMotion = controls.querySelector<HTMLButtonElement>("[data-motion]")!;
   const btnNight = controls.querySelector<HTMLButtonElement>("[data-night]")!;
   const btnAwake = controls.querySelector<HTMLButtonElement>("[data-awake]")!;
   const btnPresent = controls.querySelector<HTMLButtonElement>("[data-present]")!;
@@ -583,6 +595,11 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     btnZoomIn.disabled = z >= MAX_ZOOM - 0.005;
     btnLines.textContent = t(`${focusLines} lines`, `${arabicDigits(focusLines)} أسطر`);
     btnLines.setAttribute("aria-label", t(`${focusLines} lines selected; extra lines appear at page and chapter starts, click for more`, `${arabicDigits(focusLines)} أسطر محددة؛ تظهر أسطر إضافية عند بداية الصفحة والسورة، اضغط للمزيد`));
+    const motionLabel = focusMotion === "scroll" ? t("Slow scroll", "تمرير بطيء") : focusMotion === "quick" ? t("Quick", "سريع") : t("Gentle", "هادئ");
+    const motionNames = t("Quick, Gentle, Slow scroll", "سريع، هادئ، تمرير بطيء");
+    btnMotion.textContent = motionLabel;
+    btnMotion.setAttribute("aria-label", t(`Movement style: ${motionLabel}; click to change`, `أسلوب الحركة: ${motionLabel}؛ اضغط للتغيير`));
+    btnMotion.title = t(`Movement style: ${motionLabel}. Click to cycle through ${motionNames}.`, `أسلوب الحركة: ${motionLabel}. اضغط للتبديل بين ${motionNames}.`);
     btnNight.setAttribute("aria-pressed", String(nightInk));
     btnNight.title = nightInk
       ? t("Black-and-white night reading is on", "القراءة الليلية بالأبيض والأسود مفعّلة")
@@ -598,6 +615,14 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     try { localStorage.setItem(PREF_LINES, String(focusLines)); } catch {}
     // Let the new window animate into place instead of snapping.
     focusBandAnim.ready = false;
+    syncControls();
+    wake();
+  }
+
+  function setFocusMotion(next: (typeof FOCUS_MOTION_MODES)[number]) {
+    if (next === focusMotion) return;
+    focusMotion = next;
+    try { localStorage.setItem(PREF_FOCUS_MOTION, focusMotion); } catch {}
     syncControls();
     wake();
   }
@@ -651,6 +676,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     else if (btn === btnLinePrev) stepLine(-1);
     else if (btn === btnLineNext) stepLine(1);
     else if (btn === btnLines) setVisibleLines(stepVisibleLines(focusLines, 1));
+    else if (btn === btnMotion) setFocusMotion(stepFocusMotionMode(focusMotion));
     else if (btn === btnNight) setNightInk(!nightInk);
     else if (btn === btnAwake) setKeepAwake(!keepAwake);
     else if (btn === btnPresent) setPresent(!presenting);
@@ -1167,7 +1193,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
       yaw = 0;
       targetFocusMix = 1;
       leaning = true;
-      const kBand = !focusBandAnim.ready || focusBandAnim.page !== p ? 1 : focusTransitionFactor(dt, reduced);
+      const kBand = !focusBandAnim.ready || focusBandAnim.page !== p ? 1 : focusTransitionFactor(dt, focusMotion, reduced);
       focusBandAnim.top += (band.uvTop - focusBandAnim.top) * kBand;
       focusBandAnim.bot += (band.uvBot - focusBandAnim.bot) * kBand;
       focusBandAnim.feather += (band.uvFeather - focusBandAnim.feather) * kBand;
@@ -1203,8 +1229,8 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     }
 
     root.classList.toggle("leaning", leaning);
-    const kc = reduced ? 1 : 1 - Math.exp(-dt / (searching ? 380 : 170));
-    const ky = focusedNow ? focusTransitionFactor(dt, reduced) : reduced ? 1 : 1 - Math.exp(-dt / 420);
+    const kc = focusedNow ? focusTransitionFactor(dt, focusMotion, reduced) : reduced ? 1 : 1 - Math.exp(-dt / (searching ? 380 : 170));
+    const ky = focusedNow ? focusTransitionFactor(dt, focusMotion, reduced) : reduced ? 1 : 1 - Math.exp(-dt / 420);
     if (pan?.mode === "page") cam.x = clamp(pan.base - pan.dx / cam.zoom, -pw / 2, pw / 2);
     else cam.x += (tx - cam.x) * kc;
     cam.zoom += (zoom - cam.zoom) * kc;

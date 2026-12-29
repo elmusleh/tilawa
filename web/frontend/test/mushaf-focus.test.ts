@@ -9,6 +9,7 @@ const {
   computeFocusCamera,
   computeTextureScale,
   defaultLineIndex,
+  FOCUS_MOTION_MODES,
   focusTransitionFactor,
   focusVisibleLines,
   findLineIndex,
@@ -17,6 +18,7 @@ const {
   MIN_ZOOM,
   normalizeVisibleLines,
   stepVisibleLines,
+  stepFocusMotionMode,
   stepZoomLevel,
   VISIBLE_LINE_OPTIONS,
 } = await import("../src/mushaf/focus");
@@ -50,13 +52,20 @@ function makeLayout(page: number, opening = false): Layout {
 }
 
 describe("3-line focus band", () => {
-  test("eases line movement gently and honors reduced-motion preferences", () => {
-    const oneFrame = focusTransitionFactor(16, false);
-    expect(oneFrame).toBeGreaterThan(0);
-    expect(oneFrame).toBeLessThan(0.1);
-    expect(focusTransitionFactor(360, false)).toBeCloseTo(1 - Math.exp(-1), 5);
-    expect(focusTransitionFactor(16, true)).toBe(1);
-    expect(focusTransitionFactor(-1, false)).toBe(0);
+  test("offers quick, gentle and slow-scroll movement and honors reduced-motion preferences", () => {
+    expect(FOCUS_MOTION_MODES).toEqual(["quick", "gentle", "scroll"]);
+    expect(stepFocusMotionMode("quick")).toBe("gentle");
+    expect(stepFocusMotionMode("gentle")).toBe("scroll");
+    expect(stepFocusMotionMode("scroll")).toBe("quick");
+
+    const quick = focusTransitionFactor(16, "quick", false);
+    const gentle = focusTransitionFactor(16, "gentle", false);
+    const scroll = focusTransitionFactor(16, "scroll", false);
+    expect(quick).toBeGreaterThan(gentle);
+    expect(gentle).toBeGreaterThan(scroll);
+    expect(focusTransitionFactor(360, "gentle", false)).toBeCloseTo(1 - Math.exp(-1), 5);
+    expect(focusTransitionFactor(16, "scroll", true)).toBe(1);
+    expect(focusTransitionFactor(-1, "scroll", false)).toBe(0);
   });
 
   test("frames strictly 1 line before, the current line, and 1 line after on a 15-line page", () => {

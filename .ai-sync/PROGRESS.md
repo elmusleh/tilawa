@@ -23,8 +23,8 @@
 - [x] Commit the checklist and changelog update (`8082118`).
 
 ## Gentler line movement
-- [x] Ease the focus camera and line highlight together; keep reduced-motion transitions immediate.
-- [x] Add deterministic tests for the easing behavior.
-- [x] Run focused frontend tests (19 passed) and production build/typecheck.
-- [x] Run full frontend tests (25 files / 177 tests).
-- [x] Commit implementation and documentation (`953eea1`).
+- [x] Add a toolbar control to cycle quick, gentle, and slow-scroll movement.
+- [x] Save the choice locally and keep reduced-motion transitions immediate.
+- [x] Test mode cycling and that movement speeds differ.
+- [x] Run focused tests (19 passed), full frontend suite (177 passed), and production build/typecheck.
+- [ ] Commit implementation and documentation.

@@ -145,13 +145,6 @@
    - **Status:** ⏳ Unimplemented
    - **Reason Deferred:** The request changes only the automatic framing, not the existing user-controlled zoom preference.
 
-22. **Choose a focus-motion pace** — Priority 64% (Nice to have) [Professionalism]
-   - **What:** Offer a small set of gentle, standard, and immediate movement speeds.
-   - **Why:** A single smooth pace may not feel comfortable for every reader or screen.
-   - **How:** Add a simple preference that selects the transition time constant and keep reduced-motion immediate.
-   - **Status:** ⏳ Unimplemented
-   - **Reason Deferred:** The new gentle default should be tried before adding another reading control.
-
 23. **Bookmark a verse for later** — Priority 61% (Nice to have) [Professionalism]
    - **What:** Let readers save several named Quran locations, not just resume one last location.
    - **Why:** Multiple bookmarks make it easier to return to study or memorization passages.
@@ -179,3 +172,38 @@
    - **How:** Store a small preference per orientation and switch only when the screen orientation changes.
    - **Status:** ⏳ Unimplemented
    - **Reason Deferred:** Existing responsive framing should be used and observed before adding orientation-specific settings.
+
+27. **Preview movement styles without changing the reading location** — Priority 67% (Nice to have) [Professionalism]
+   - **What:** Add a short sample animation for each movement style in the reading controls.
+   - **Why:** Readers can compare the feel of each option before moving through real Quran text.
+   - **How:** Animate a temporary sample focus position, then restore the exact live position without emitting a reading event.
+   - **Status:** ⏳ Unimplemented
+   - **Reason Deferred:** The new movement selector can be tried during ordinary reading before adding a separate preview action.
+
+28. **Add a keyboard shortcut for movement styles** — Priority 55% (Nice to have) [Best practices]
+   - **What:** Let keyboard users cycle movement styles without reaching the toolbar.
+   - **Why:** A shortcut makes it easier to compare settings while keeping hands on navigation keys.
+   - **How:** Add an unambiguous shortcut, document it in the toolbar tooltip, and test that text fields are unaffected.
+   - **Status:** ⏳ Unimplemented
+   - **Reason Deferred:** The movement control is currently a single keyboard-focusable toolbar button.
+
+29. **Tune focus and camera movement independently** — Priority 49% (Nice to have) [Professionalism]
+   - **What:** Allow the focus highlight and camera to use different movement speeds.
+   - **Why:** Some readers may prefer a steady camera with a more responsive line highlight, or the reverse.
+   - **How:** Add two linked-by-default speed preferences and test them at line and page boundaries.
+   - **Status:** ⏳ Unimplemented
+   - **Reason Deferred:** Keeping both motions synchronized is the calmer default; gather feedback on the three presets first.
+
+30. **Keep movement controls available in full-book mode** — Priority 44% (Nice to have) [Professionalism]
+   - **What:** Expose a distinct page-following movement setting in full-book view.
+   - **Why:** Readers who use the full-book view may also want to soften how the camera follows the recitation.
+   - **How:** Reuse the saved movement preference only if a separate full-book behavior can be defined without affecting page-turn gestures.
+   - **Status:** ⏳ Unimplemented
+   - **Reason Deferred:** The current control deliberately applies to focused line navigation only.
+
+31. **Use a visible non-motion cue for line changes** — Priority 42% (Nice to have) [Best practices]
+   - **What:** Add a brief subtle cue when the tracked line changes, alongside the animated movement.
+   - **Why:** Readers who prefer less movement could still notice that tracking advanced.
+   - **How:** Add a short-lived high-contrast label or outline that respects reduced-motion settings and screen readers.
+   - **Status:** ⏳ Unimplemented
+   - **Reason Deferred:** Existing focus highlighting already identifies the active line; validate it with the movement presets first.

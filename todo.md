@@ -22,6 +22,9 @@ excluded by the user are not tracked as work.
 - [x] **Gentler line-to-line movement** — Ease the focused page and line highlight
   into their new positions more slowly during reading, while keeping transitions
   immediate when reduced motion is enabled.
+- [x] **Selectable movement styles** — Let readers compare quick, gentle, and
+  slow-scroll movement from the reading toolbar; save the selection locally and
+  continue to honor reduced-motion settings.
 
 ## Still to do
 

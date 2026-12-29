@@ -12,11 +12,24 @@ export const ZOOM_STOPS = [0.6, 0.75, 0.9, 1.0, 1.15, 1.3, 1.5, 1.75, 2.0, 2.25,
 export const MIN_ZOOM = 0.5;
 export const MAX_ZOOM = 2.5;
 
-const FOCUS_TRANSITION_MS = 360;
+export const FOCUS_MOTION_MODES = ["quick", "gentle", "scroll"] as const;
+export type FocusMotionMode = (typeof FOCUS_MOTION_MODES)[number];
 
-/** Returns the per-frame easing factor for calm focus movement, or an immediate step for reduced motion. */
-export function focusTransitionFactor(dt: number, reducedMotion: boolean): number {
-  return reducedMotion ? 1 : 1 - Math.exp(-Math.max(0, dt) / FOCUS_TRANSITION_MS);
+const FOCUS_TRANSITION_MS: Record<FocusMotionMode, number> = {
+  quick: 180,
+  gentle: 360,
+  scroll: 1100,
+};
+
+/** Returns the per-frame easing factor for the selected focus movement style. */
+export function focusTransitionFactor(dt: number, mode: FocusMotionMode, reducedMotion: boolean): number {
+  return reducedMotion ? 1 : 1 - Math.exp(-Math.max(0, dt) / FOCUS_TRANSITION_MS[mode]);
+}
+
+/** Cycles through focus movement styles for the compact reading toolbar. */
+export function stepFocusMotionMode(current: FocusMotionMode): FocusMotionMode {
+  const index = FOCUS_MOTION_MODES.indexOf(current);
+  return FOCUS_MOTION_MODES[(index + 1) % FOCUS_MOTION_MODES.length];
 }
 
 /** How many lines the focus view can show at once (odd, so one line stays centered). */
