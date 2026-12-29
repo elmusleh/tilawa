@@ -1,7 +1,8 @@
 # Session Handoff
-- **Updated:** 2026-12-29 02:59
+- **Updated:** 2026-12-29 03:00
 - **Last Agent:** Copilot
-- **Branch / Base Commit:** `feat/focus-page-openings` @ `4ef7336`
+- **Branch / Implementation Commit:** `feat/focus-page-openings` @ `67416f7`
+- **Base Commit:** `4ef7336`
 - **Worktree:** `/home/steve/dev/worktrees/tilawa/feat-focus-page-openings`
 - **Repository:** `/home/steve/dev/tilawa`
 
@@ -19,6 +20,7 @@ Add extra margin to regular 3-line focus and reveal a same-page next-surah openi
 - Added a modest 0.88 page scale only for regular 3-line focus; presentation mode and 5/7-line windows remain unchanged.
 - Detect a surah heading within three lines below the current line, temporarily show 7 lines, and shift the current line toward the top so the surah opening fits underneath.
 - 19 targeted tests and all 176 frontend tests pass; frontend production build/typecheck passes.
+- Committed the follow-up as `67416f7`.
 
 ## Key Decisions & Findings
 - Keep recognition behavior unchanged until the user-specific case is reproduced and measured as a lab experiment.
@@ -36,7 +38,7 @@ Add extra margin to regular 3-line focus and reveal a same-page next-surah openi
 - `.ai-sync/PLAN.md`, `PROGRESS.md`, `HANDOFF.md` — plan/state (PLAN is local-only).
 
 ## Exact Next Step
-1. Commit the scoped follow-up and record its SHA.
+1. No further work on this follow-up; it is ready for user review.
 2. Recognition issue remains pending a selected-passage vs open-ended reproduction.
 
 ## Blockers / Open Questions

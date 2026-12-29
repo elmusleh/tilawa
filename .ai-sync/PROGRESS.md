@@ -12,7 +12,7 @@
 - [x] Slightly zoom out in regular 3-line view only; leave fullscreen and 5/7-line views unchanged.
 - [x] When a new surah begins a few lines below, expand and shift the focus window upward to show its opening.
 - [x] Add tests, update changelog/suggestions, run frontend tests/build.
-- [ ] Commit and record the follow-up changes.
+- [x] Commit and record the follow-up changes (`67416f7`).
 
 ## End-of-surah recognition
 - [x] Trace the event flow and report a safe diagnosis/solution plan without changing recognition behavior.
