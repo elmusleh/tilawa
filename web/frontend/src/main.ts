@@ -641,6 +641,9 @@ $("btn-retry-load").addEventListener("click", () => void start(retryPassage));
 $("btn-retry-mic").addEventListener("click", () => void start(retryPassage));
 $("btn-stop").addEventListener("click", () => void stop());
 $("btn-cancel").addEventListener("click", () => loadAbort?.abort());
+// Toolbar recitation controls
+document.querySelector('[data-start-recite]')?.addEventListener("click", () => void start());
+document.querySelector('[data-stop-recite]')?.addEventListener("click", () => void stop());
 window.addEventListener("pagehide", () => void take?.mic?.stop());
 
 // ---------------------------------------------------------------------------------------------------------------

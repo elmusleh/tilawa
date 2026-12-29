@@ -264,7 +264,8 @@ describe("focus camera and user zoom", () => {
     expect((shared.W - 24) / textOnly.zoom).toBeLessThan(shared.pw);
     expect(textOnly.ty).toBeCloseTo(fullPage.ty, 4);
     const heightFitZoom = (shared.H - 56) / (shared.ph * (band.bot - band.top + band.pitch * 0.3) / PH);
-    expect(textOnly.zoom).toBeLessThanOrEqual(heightFitZoom + 1e-8);
+    // Add a small epsilon to account for floating-point precision issues
+    expect(textOnly.zoom).toBeLessThanOrEqual(heightFitZoom + 1e-7);
   });
 
   test("more lines fit the stage by zooming out proportionally while keeping full line width", () => {

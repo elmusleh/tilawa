@@ -342,6 +342,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
   let bookZoom = 1;
   let keepAwake = loadAwake();
   let nightInk = loadNightInk();
+  let worthVisible = true;
   const activeZoom = () => (viewMode === "focus" ? focusZoom : bookZoom);
   let lockedAyah: string | null = null;
   let manualLine: number | null = null;
@@ -349,6 +350,11 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
   let manualPanX = 0;
   let lastMaxPanX = 0;
   root.classList.toggle("mushaf-night-ink", nightInk);
+  // Set initial worth-a-second-look visibility
+  const summaryEl = document.getElementById('summary') as HTMLParagraphElement;
+  if (summaryEl) {
+    summaryEl.style.display = worthVisible ? 'block' : 'none';
+  }
   let focusMix = viewMode === "focus" ? 1 : 0;
   const focusBandAnim = { top: 0.1, bot: 0.3, feather: 0.025, lineMid: 0.2, lineHalf: 0.026, ready: false, page: 0 };
 
@@ -415,6 +421,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     <button type="button" class="mushaf-line-only mushaf-lines-val" data-lines aria-label="${t("Lines shown", "عدد الأسطر المعروضة")}" title="${t("Lines shown: 3, 5 or 7 (L)", "عدد الأسطر المعروضة: ٣ أو ٥ أو ٧ (L)")}">3</button>
     <button type="button" class="mushaf-line-only mushaf-motion-val" data-motion aria-label="${t("Movement style", "أسلوب الحركة")}">Gentle</button>
     <span class="mushaf-sep" aria-hidden="true"></span>
+    <button type="button" data-worth aria-pressed="true" aria-label="${t("Show Worth a second look", "إظهار تنبيهات المراجعة")}" title="${t("Toggle Worth a second look visibility", "تبديل ظهور تنبيهات المراجعة")}">🔔</button>
     <button type="button" data-night aria-pressed="false" aria-label="${t("Night reading: black and white", "القراءة الليلية: أبيض وأسود")}" title="${t("Toggle black-and-white night reading", "تبديل القراءة الليلية بالأبيض والأسود")}">◐</button>
     <button type="button" data-awake aria-pressed="true" aria-label="${t("Keep screen awake", "إبقاء الشاشة مضاءة")}" title="${t("Keep screen awake while reading", "إبقاء الشاشة مضاءة أثناء القراءة")}">${ICON_AWAKE}<span class="mushaf-awake-label">${t("Awake", "مضاءة")}</span></button>
     <button type="button" data-present aria-pressed="false" aria-label="${t("Presentation fullscreen", "وضع العرض الكامل")}" title="${t("Presentation fullscreen (P)", "وضع العرض الكامل (P)")}">${ICON_EXPAND}<span class="mushaf-present-label">${t("Full screen", "ملء الشاشة")}</span></button>
@@ -486,6 +493,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
   const btnLineNext = controls.querySelector<HTMLButtonElement>('[data-line="next"]')!;
   const btnLines = controls.querySelector<HTMLButtonElement>("[data-lines]")!;
   const btnMotion = controls.querySelector<HTMLButtonElement>("[data-motion]")!;
+  const btnWorth = controls.querySelector<HTMLButtonElement>("[data-worth]")!;
   const btnNight = controls.querySelector<HTMLButtonElement>("[data-night]")!;
   const btnAwake = controls.querySelector<HTMLButtonElement>("[data-awake]")!;
   const btnPresent = controls.querySelector<HTMLButtonElement>("[data-present]")!;
@@ -530,6 +538,21 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     nightInk = on;
     root.classList.toggle("mushaf-night-ink", on);
     try { localStorage.setItem(PREF_NIGHT_INK, on ? "1" : "0"); } catch {}
+    syncControls();
+    wake();
+  }
+
+  function setWorthVisible(on: boolean) {
+    worthVisible = on;
+    // Hide/show the summary element based on worthVisible state
+    const summaryEl = document.getElementById('summary') as HTMLParagraphElement;
+    if (summaryEl) {
+      if (on) {
+        summaryEl.style.display = 'block';
+      } else {
+        summaryEl.style.display = 'none';
+      }
+    }
     syncControls();
     wake();
   }
@@ -604,6 +627,10 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     btnNight.title = nightInk
       ? t("Black-and-white night reading is on", "القراءة الليلية بالأبيض والأسود مفعّلة")
       : t("Turn on black-and-white night reading", "تشغيل القراءة الليلية بالأبيض والأسود");
+    btnWorth.setAttribute("aria-pressed", String(worthVisible));
+    btnWorth.title = worthVisible
+      ? t("Worth a second look is on", "تنبيهات المراجعة مفعّلة")
+      : t("Turn on Worth a second look", "تشغيل تنبيهات المراجعة");
     syncAwakeButton();
     edges();
   }
@@ -678,6 +705,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     else if (btn === btnLines) setVisibleLines(stepVisibleLines(focusLines, 1));
     else if (btn === btnMotion) setFocusMotion(stepFocusMotionMode(focusMotion));
     else if (btn === btnNight) setNightInk(!nightInk);
+    else if (btn === btnWorth) setWorthVisible(!worthVisible);
     else if (btn === btnAwake) setKeepAwake(!keepAwake);
     else if (btn === btnPresent) setPresent(!presenting);
   });
