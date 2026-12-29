@@ -11,6 +11,7 @@ const {
   defaultLineIndex,
   focusVisibleLines,
   findLineIndex,
+  hasUpcomingSurah,
   MAX_ZOOM,
   MIN_ZOOM,
   normalizeVisibleLines,
@@ -158,6 +159,22 @@ describe("3-line focus band", () => {
     expect(focusVisibleLines(lay, 8, 7)).toBe(7);
   });
 
+  test("opens the focus window upward to show a surah starting below the current line", () => {
+    const lay = makeLayout(10);
+    lay.lines[8].kind = "sura";
+    lay.lines[9].kind = "basmala";
+    expect(hasUpcomingSurah(lay, 7)).toBe(true);
+    expect(focusVisibleLines(lay, 7, 3)).toBe(7);
+    const band = computeFocusBand(lay, 7, 7, true);
+    const mid = (i: number) => (lay.lines[i].span![0] + lay.lines[i].span![1]) / 2;
+    expect(mid(7)).toBeGreaterThan(band.top);
+    expect(mid(7)).toBeLessThan(mid(10));
+    expect(mid(8)).toBeGreaterThan(band.top);
+    expect(mid(10)).toBeLessThan(band.bot);
+    expect(hasUpcomingSurah(lay, 11)).toBe(false);
+    expect(focusVisibleLines(lay, 12, 3)).toBe(3);
+  });
+
   test("findLineIndex prioritizes current word, then locked ayah, then clamped fallback", () => {
     const lay = makeLayout(10);
     expect(findLineIndex(lay, "2:9:1", "2:3", 0)).toBe(8);
@@ -204,6 +221,16 @@ describe("focus camera and user zoom", () => {
     expect(topBand.bot - topBand.top).toBeGreaterThan(topBand.pitch * 2.8);
     expect(topCam.ty).toBeGreaterThan(150);
     expect(botCam.ty).toBeLessThan(-150);
+  });
+
+  test("pageScale leaves margins in regular 3-line mode and stays neutral in fullscreen", () => {
+    const lay = makeLayout(10);
+    const band = computeFocusBand(lay, 7);
+    const shared = { W: 1440, H: 650, pw: 380, ph: Math.round(380 / (PW / PH)), side: "r" as const, band, userZoom: 1, word: null };
+    const regular = computeFocusCamera({ ...shared, pageScale: 0.88 });
+    const fullscreen = computeFocusCamera({ ...shared, pageScale: 1 });
+    expect(regular.zoom).toBeCloseTo(fullscreen.zoom * 0.88, 5);
+    expect(1440 / regular.zoom).toBeGreaterThan(1440 / fullscreen.zoom);
   });
 
   test("more lines fit the stage by zooming out proportionally while keeping full line width", () => {

@@ -8,6 +8,12 @@
 - [x] Add geometry tests, update changelog/ledger, pass the full frontend suite and production build.
 - [x] Commit the implementation (`5da0daf`) and record its SHA.
 
+## Current follow-up
+- [x] Slightly zoom out in regular 3-line view only; leave fullscreen and 5/7-line views unchanged.
+- [x] When a new surah begins a few lines below, expand and shift the focus window upward to show its opening.
+- [x] Add tests, update changelog/suggestions, run frontend tests/build.
+- [ ] Commit and record the follow-up changes.
+
 ## End-of-surah recognition
 - [x] Trace the event flow and report a safe diagnosis/solution plan without changing recognition behavior.
 - [ ] Compare selected-passage and open-ended mode because the user is unsure which reproduces the issue.

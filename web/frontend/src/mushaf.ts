@@ -23,6 +23,7 @@ import {
   defaultLineIndex,
   focusVisibleLines,
   findLineIndex,
+  hasUpcomingSurah,
   MAX_ZOOM,
   MIN_ZOOM,
   normalizeVisibleLines,
@@ -1026,8 +1027,10 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     if (viewMode === "focus") {
       const lay = activeLayout();
       const lineIdx = manualLine ?? defaultLineIndex(lay);
-      const band = computeFocusBand(lay, lineIdx, focusVisibleLines(lay, lineIdx, focusLines));
-      targetZoom = computeFocusCamera({ W, H, pw, ph, side: focus, band, userZoom: focusZoom, word: null }).zoom;
+      const visibleLines = focusVisibleLines(lay, lineIdx, focusLines);
+      const band = computeFocusBand(lay, lineIdx, visibleLines, hasUpcomingSurah(lay, lineIdx));
+      const pageScale = !presenting && visibleLines === 3 ? 0.88 : 1;
+      targetZoom = computeFocusCamera({ W, H, pw, ph, side: focus, band, userZoom: focusZoom, pageScale, word: null }).zoom;
     }
     const { scale: next, cacheCap: cap } = computeTextureScale(pw, dpr, targetZoom, book.maxTextureSize);
     cacheCap = cap;
@@ -1140,7 +1143,8 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
         manualLine ?? defaultLineIndex(lay),
       );
       if (!manualOverride && (wordOnPage || lockedAyah)) manualLine = lineIdx;
-      const band = computeFocusBand(lay, lineIdx, focusVisibleLines(lay, lineIdx, focusLines));
+      const visibleLines = focusVisibleLines(lay, lineIdx, focusLines);
+      const band = computeFocusBand(lay, lineIdx, visibleLines, hasUpcomingSurah(lay, lineIdx));
       syncLocation(p, lay, lineIdx);
       const fc = computeFocusCamera({
         W,
@@ -1150,6 +1154,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
         side: focus,
         band,
         userZoom: focusZoom,
+        pageScale: !presenting && visibleLines === 3 ? 0.88 : 1,
         word: manualOverride ? null : wordOnPage,
         manualPanX: manualOverride || !wordOnPage ? manualPanX : undefined,
       });

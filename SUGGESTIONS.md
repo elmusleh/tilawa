@@ -109,3 +109,38 @@
    - **How:** Add a keyboard-accessible copy action and a short confirmation that does not cover the page.
    - **Status:** ⏳ Unimplemented
    - **Reason Deferred:** The badge is currently informational; clipboard interaction is a separate convenience feature.
+
+17. **Choose regular-view page breathing room** — Priority 54% (Nice to have) [Professionalism]
+   - **What:** Offer a small choice of how much page margin is visible in regular 3-line focus.
+   - **Why:** A fixed margin may feel too loose on one screen and too tight on another.
+   - **How:** Add a few named zoom-out levels for regular focus and keep fullscreen behavior independent.
+   - **Status:** ⏳ Unimplemented
+   - **Reason Deferred:** The current request asks for one consistent regular-view framing first.
+
+18. **Adjust the chapter-opening look-ahead amount** — Priority 52% (Nice to have) [Professionalism]
+   - **What:** Let readers choose how early the focus view starts showing a nearby surah opening.
+   - **Why:** Some readers may prefer seeing a new chapter sooner, while others may want to keep focus on the current ending.
+   - **How:** Add a simple preference for the number of lines before a surah opening that activates the temporary expanded window.
+   - **Status:** ⏳ Unimplemented
+   - **Reason Deferred:** The current look-ahead is limited to a small, tested range to avoid unnecessary zoom changes.
+
+19. **Add a non-color page-change signal** — Priority 49% (Nice to have) [Best practices]
+   - **What:** Offer a brief shape or text cue alongside the green page-number highlight.
+   - **Why:** Readers who cannot distinguish the green color can still notice an unexpected page change.
+   - **How:** Add a short-lived arrow or “page changed” label with accessible contrast and reduced-motion support.
+   - **Status:** ⏳ Unimplemented
+   - **Reason Deferred:** The page number already updates in a live status element; an additional visual cue can follow accessibility feedback.
+
+20. **Add a focused-view layout regression screenshot** — Priority 47% (Nice to have) [Best practices]
+   - **What:** Capture representative screenshots for regular and fullscreen focus at desktop and phone sizes.
+   - **Why:** Automated visual comparisons can catch overlays or page crops that geometry-only unit tests do not see.
+   - **How:** Add a deterministic browser fixture and approve snapshots for 3-line, 5-line and chapter-opening states.
+   - **Status:** ⏳ Unimplemented
+   - **Reason Deferred:** Full frontend tests and geometry checks pass; screenshot infrastructure would be a separate CI addition.
+
+21. **Remember separate zoom levels for regular and fullscreen focus** — Priority 44% (Nice to have) [Professionalism]
+   - **What:** Keep independent user zoom choices for regular focus and presentation fullscreen.
+   - **Why:** A comfortable close reading size on a monitor may not be the best fit for a room display.
+   - **How:** Store two zoom preferences and switch between them when presentation mode starts or ends.
+   - **Status:** ⏳ Unimplemented
+   - **Reason Deferred:** The request changes only the automatic framing, not the existing user-controlled zoom preference.

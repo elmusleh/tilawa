@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Added
+- **Regular 3-line framing and same-page surah preview (`web/frontend`)**: Outside presentation fullscreen, the default 3-line view now leaves a little more room around the page; fullscreen and 5/7-line selections retain their existing framing. Near a surah ending, the focus window temporarily expands and shifts upward to reveal the next surah's title, basmala and opening text on the same page. Verified with the full 176-test frontend suite and production build.
 - **Page-width focus, softer surrounding context, night reading and location cue (`web/frontend`)**: The focused page now fits the screen width at the default zoom, the mask softly reveals a little of the neighboring lines, and a saved black-and-white night toggle inverts only the book canvas. A large Arabic surah/page/juz label tracks the current focus and briefly highlights page changes in green. Verified with the full 174-test frontend suite and production build.
 - **Recognition follow-up**: No end-of-surah tracker behavior was changed; the issue needs comparison of selected-passage and open-ended recitation before a model change or next-verse preview is chosen.
 - **More context at page and surah openings (`web/frontend`)**: A saved 3-line focus view temporarily expands to 5 lines at the start of a page or chapter, then returns to the chosen line count as reading continues. The preference is unchanged; focus-window tests cover both opening types.

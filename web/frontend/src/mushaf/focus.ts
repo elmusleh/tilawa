@@ -38,9 +38,11 @@ export function stepVisibleLines(current: number, dir: 1 | -1 = 1): VisibleLines
 /** Adds opening context to a 3-line preference without changing the saved preference. */
 export function focusVisibleLines(lay: Layout | null, rawLineIndex: number, preferredLines: number = 3): VisibleLines {
   const preferred = normalizeVisibleLines(preferredLines);
-  if (preferred !== 3 || !lay?.lines.length) return preferred;
+  if (!lay?.lines.length) return preferred;
 
   const i = clamp(Math.round(rawLineIndex), 0, lay.lines.length - 1);
+  if (hasUpcomingSurah(lay, i)) return 7;
+  if (preferred !== 3) return preferred;
   if (i <= 1) return 5;
 
   let opening = -1;
@@ -54,6 +56,16 @@ export function focusVisibleLines(lay: Layout | null, rawLineIndex: number, pref
 
   const firstText = lay.lines.findIndex((line, index) => index > opening && line.kind === "text");
   return firstText >= 0 && i <= firstText + 1 ? 5 : preferred;
+}
+
+/** A new surah, its basmala (when present), and its first text line are just below the focused line. */
+export function hasUpcomingSurah(lay: Layout | null, rawLineIndex: number): boolean {
+  if (!lay?.lines.length) return false;
+  const i = clamp(Math.round(rawLineIndex), 0, lay.lines.length - 1);
+  const surahLine = lay.lines.findIndex((line, index) => index > i && index <= i + 3 && line.kind === "sura");
+  if (surahLine < 0) return false;
+  const firstText = lay.lines.findIndex((line, index) => index > surahLine && line.kind === "text");
+  return firstText >= 0 && firstText <= surahLine + 2;
 }
 
 export interface FocusBand {
@@ -126,7 +138,7 @@ export function findLineIndex(
  * Near the top or bottom of a page the window slides instead of clamping, so a page start shows the surah
  * cartouche, basmala and first lines together (never just the header pushed off the bottom of the screen).
  */
-export function computeFocusBand(lay: Layout | null, rawLineIndex: number, visibleLines: number = 3): FocusBand {
+export function computeFocusBand(lay: Layout | null, rawLineIndex: number, visibleLines: number = 3, lookAhead = false): FocusBand {
   const opening = lay?.opening ?? false;
   const slot = opening ? (1110 - 470) / 8 : (1328 - 142) / 15;
   const want = Math.max(1, Math.round(Number.isFinite(visibleLines) ? visibleLines : 3));
@@ -165,7 +177,7 @@ export function computeFocusBand(lay: Layout | null, rawLineIndex: number, visib
   // Consecutive lines centered on the current one, sliding inward at the page edges to fill the window.
   const count = Math.min(n, Math.max(1, want));
   const half = Math.floor(count / 2);
-  const topIdx = clamp(i - half, 0, n - count);
+  const topIdx = clamp(lookAhead ? i - 1 : i - half, 0, n - count);
   const botIdx = Math.min(n - 1, topIdx + count - 1);
 
   // Place the full-clarity band edges and tight feather strictly in the inter-line whitespace gap so lines
@@ -201,6 +213,8 @@ export interface FocusCameraInput {
   side: "r" | "l";
   band: FocusBand;
   userZoom: number;
+  /** Optional scale applied after fitting; below 1 leaves more breathing room around the page. */
+  pageScale?: number;
   /** Current recited word on the active page (for RTL horizontal auto-pan when zoomed past full-line width). */
   word: Word | null;
   /** Optional manual horizontal pan offset in world units (when user drags horizontally while deeply zoomed). */
@@ -228,6 +242,7 @@ export interface FocusCameraResult {
 export function computeFocusCamera(input: FocusCameraInput): FocusCameraResult {
   const { W, H, pw, ph, side, band, word } = input;
   const userZoom = clamp(input.userZoom, MIN_ZOOM, MAX_ZOOM);
+  const pageScale = clamp(input.pageScale ?? 1, 0.6, 1.25);
 
   const safeW = Math.max(120, W - 24);
   const safeH = Math.max(120, H - 56);
@@ -237,7 +252,7 @@ export function computeFocusCamera(input: FocusCameraInput): FocusCameraResult {
   const zW = safeW / pw;
   const zH = safeH / (ph * heightFrac);
   const baseZoom = Math.max(1, Math.min(zW, zH));
-  const zoom = baseZoom * userZoom;
+  const zoom = baseZoom * userZoom * pageScale;
 
   const pageCenterX = side === "r" ? pw / 2 : -pw / 2;
   const visW = W / zoom;

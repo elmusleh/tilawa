@@ -1,13 +1,12 @@
 # Session Handoff
-- **Updated:** 2026-12-29 02:43
+- **Updated:** 2026-12-29 02:59
 - **Last Agent:** Copilot
-- **Branch / Implementation Commit:** `feat/focus-page-openings` @ `5da0daf`
-- **Base Commit:** `ea9c188`
+- **Branch / Base Commit:** `feat/focus-page-openings` @ `4ef7336`
 - **Worktree:** `/home/steve/dev/worktrees/tilawa/feat-focus-page-openings`
 - **Repository:** `/home/steve/dev/tilawa`
 
 ## Goal
-Improve the focused reading view (page width/context, night palette, location cue) and investigate end-of-surah recognition without risking unmeasured tracker changes.
+Add extra margin to regular 3-line focus and reveal a same-page next-surah opening when reading near the current surah's end.
 
 ## Completed Since Last Handoff
 - Default focus zoom fits the page width; the 3-line band now softly fades in neighboring lines.
@@ -17,24 +16,28 @@ Improve the focused reading view (page width/context, night palette, location cu
 - Confirmed memorization mode has a declared passage window; core docs say reading through the endpoint is followed in order, while a skip beyond it needs a global commit.
 - Full web suite passed (25 files / 174 tests); web typecheck/build passed. SDK build/typecheck also passed earlier.
 - Committed the reading-view improvements as `5da0daf`.
+- Added a modest 0.88 page scale only for regular 3-line focus; presentation mode and 5/7-line windows remain unchanged.
+- Detect a surah heading within three lines below the current line, temporarily show 7 lines, and shift the current line toward the top so the surah opening fits underneath.
+- 19 targeted tests and all 176 frontend tests pass; frontend production build/typecheck passes.
 
 ## Key Decisions & Findings
 - Keep recognition behavior unchanged until the user-specific case is reproduced and measured as a lab experiment.
 - To distinguish UI display from listener/tracker/checker issues, compare the last locked `PositionEvent` with the last audible word and (if needed) `session.evidence()`. Evidence capture requires `recordEvidence: true` and retains 16 kHz audio in memory.
 - A visual next-verse prompt can help the reader continue but cannot itself tell the model that the previous word was completed; compare both recitation modes before deciding on this UX.
 - User is unsure which mode reproduces it. Compare one selected-passage run with one open-ended run; obtain consent before enabling evidence recording because it retains audio in memory.
+- At chapter boundaries, the focus band now uses forward-biased placement only when a nearby new surah and its opening text fit in the expanded band.
 - `.ai-sync/PLAN.md` is ignored by the repository's `PLAN*.md` rule; keep it local and do not force-add it.
 
 ## Files Changed
 - `web/frontend/src/mushaf/focus.ts` — fit page width and reveal soft neighboring-line context.
-- `web/frontend/src/mushaf.ts`, `web/frontend/src/mushaf.css` — night toggle and location badge.
-- `web/frontend/test/mushaf-focus.test.ts` — focus geometry and page-width assertions.
+- `web/frontend/src/mushaf.ts`, `web/frontend/src/mushaf.css` — night toggle, location badge and same-page chapter focus behavior.
+- `web/frontend/test/mushaf-focus.test.ts` — focus geometry, page-width and chapter-look-ahead assertions.
 - `CHANGELOG.md`, `SUGGESTIONS.md` — release note and updated ideas ledger.
 - `.ai-sync/PLAN.md`, `PROGRESS.md`, `HANDOFF.md` — plan/state (PLAN is local-only).
 
 ## Exact Next Step
-1. Reproduce the final-word issue in selected-passage and open-ended modes; compare last locked position and recognized evidence with the spoken last word.
-2. If a tracker/checker change is needed, create and score a lab experiment; otherwise consider an explicitly reader-controlled next-verse preview.
+1. Commit the scoped follow-up and record its SHA.
+2. Recognition issue remains pending a selected-passage vs open-ended reproduction.
 
 ## Blockers / Open Questions
 - Need a user reproduction or evidence from both modes to distinguish the detector from display behavior.
