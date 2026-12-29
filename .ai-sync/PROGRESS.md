@@ -5,4 +5,4 @@
 - [x] Update changelog and remove the completed suggestion from the ledger.
 - [x] Run focused tests and build/typecheck the local SDK dependency.
 - [x] Rerun the web build/typecheck.
-- [ ] Commit the finished change and record the commit.
+- [x] Commit the finished change and record the commit.

@@ -1,7 +1,8 @@
 # Session Handoff
-- **Updated:** 2026-12-29 02:16
+- **Updated:** 2026-12-29 02:17
 - **Last Agent:** Copilot
-- **Branch / Base Commit:** `feat/focus-page-openings` from `ae1b984` (local implementation commit pending)
+- **Branch / Implementation Commit:** `feat/focus-page-openings` @ `fb6d7ce`
+- **Base Commit:** `ae1b984`
 - **Worktree:** `/home/steve/dev/worktrees/tilawa/feat-focus-page-openings`
 - **Repository:** `/home/steve/dev/tilawa`
 
@@ -14,6 +15,7 @@ Improve 3-line focus at page and chapter openings by temporarily showing more co
 - Added focused coverage; all 16 `mushaf-focus` tests pass.
 - Built and typechecked `@tilawa/core`; the frontend typecheck and production build pass.
 - Updated the changelog and removed the implemented suggestion from the ledger.
+- Committed the implementation locally as `fb6d7ce`.
 
 ## Key Decisions & Findings
 - Keep the selected 3/5/7 value persistent and expand the effective window to at least 5 only around page/surah openings.
@@ -30,8 +32,7 @@ Improve 3-line focus at page and chapter openings by temporarily showing more co
 - `.ai-sync/PLAN.md` — local-only task plan; intentionally ignored.
 
 ## Exact Next Step
-1. Commit the scoped implementation, test, changelog, suggestion, and handoff files.
-2. Record the resulting commit in this handoff and mark progress complete.
+1. No further implementation work; the branch is ready for user review.
 
 ## Blockers / Open Questions
 - None.
