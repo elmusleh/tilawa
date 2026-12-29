@@ -35,6 +35,27 @@ export function stepVisibleLines(current: number, dir: 1 | -1 = 1): VisibleLines
   return [...opts].reverse().find((o) => o < current) ?? opts[opts.length - 1];
 }
 
+/** Adds opening context to a 3-line preference without changing the saved preference. */
+export function focusVisibleLines(lay: Layout | null, rawLineIndex: number, preferredLines: number = 3): VisibleLines {
+  const preferred = normalizeVisibleLines(preferredLines);
+  if (preferred !== 3 || !lay?.lines.length) return preferred;
+
+  const i = clamp(Math.round(rawLineIndex), 0, lay.lines.length - 1);
+  if (i <= 1) return 5;
+
+  let opening = -1;
+  for (let j = i; j >= 0; j--) {
+    if (lay.lines[j].kind === "sura" || lay.lines[j].kind === "basmala") {
+      opening = j;
+      break;
+    }
+  }
+  if (opening < 0) return preferred;
+
+  const firstText = lay.lines.findIndex((line, index) => index > opening && line.kind === "text");
+  return firstText >= 0 && i <= firstText + 1 ? 5 : preferred;
+}
+
 export interface FocusBand {
   /** Index of the focused line in lay.lines. */
   lineIndex: number;
@@ -42,7 +63,7 @@ export interface FocusBand {
   curMid: number;
   /** Pitch between consecutive lines in page units. */
   pitch: number;
-  /** Top and bottom of the 3-line full-clarity band in page units (0..PH). */
+  /** Top and bottom of the full-clarity band in page units (0..PH). */
   top: number;
   bot: number;
   /** Feather width outside [top, bot] in page units. */

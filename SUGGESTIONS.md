@@ -42,12 +42,42 @@
    - **Status:** ⏳ Unimplemented
    - **Reason Deferred:** Outside the CLI launcher scope; straightforward opt-in if the user wants a strictly offline local build.
 
-7. **Auto-expand lines only at page/surah openings** — Priority 90% (High value) [Professionalism]
-   - **What:** Automatically show 5 lines whenever a page or surah starts, then return to your chosen 3-line view once you read on.
-   - **Why:** The first lines of a new page or surah (title, basmala, opening ayah) are where context matters most; you would not have to press the lines button each time.
-   - **How:** In the focus render block, temporarily pass `Math.max(focusLines, 5)` to `computeFocusBand` while the current line is among the first two lines of a page, then restore `focusLines` automatically.
-
-8. **Zoom-out automatically reveals more lines** — Priority 65% (Nice to have) [Professionalism]
+7. **Zoom-out automatically reveals more lines** — Priority 65% (Nice to have) [Professionalism]
    - **What:** When you press `−` below 100%, grow the line window (e.g. 3 → 5 → 7) instead of just shrinking the same 3 lines.
    - **Why:** Zooming out currently leaves black empty space because the band stays fixed at 3 lines.
    - **How:** In the focus render block, if `focusZoom < 0.95` and the user has not picked a line count manually, derive `visibleLines` from `focusZoom` (e.g. `Math.ceil(3 / focusZoom)`) snapped to `VISIBLE_LINE_OPTIONS`.
+
+8. **Indicate automatic opening context** — Priority 55% (Nice to have) [Professionalism]
+   - **What:** Show a small temporary label when focus expands automatically to five lines.
+   - **Why:** Readers can tell why the text briefly became smaller without changing their saved line-count choice.
+   - **How:** Add a short-lived, localized hint beside the line-count control when the effective window differs from the selected preference.
+   - **Status:** ⏳ Unimplemented
+   - **Reason Deferred:** The accessible control label already describes the automatic expansion; a visible hint can be added if readers find the change surprising.
+
+9. **Respect reduced-motion settings** — Priority 52% (Nice to have) [Best practices]
+   - **What:** Reduce or disable page-turn and focus-window animations when the device requests reduced motion.
+   - **Why:** This makes long reading sessions more comfortable for people sensitive to motion.
+   - **How:** Read `prefers-reduced-motion` in the view layer and use shorter or immediate transitions while keeping the same final page and focus positions.
+   - **Status:** ⏳ Unimplemented
+   - **Reason Deferred:** The current request is about visible reading context, not animation preferences.
+
+10. **Offer a keyboard-shortcut reference** — Priority 48% (Nice to have) [Best practices]
+   - **What:** Add a compact, localized help panel listing the reading controls and their keyboard shortcuts.
+   - **Why:** Readers can discover navigation and zoom controls without needing to remember undocumented keys.
+   - **How:** Add a help button that opens a dialog with the existing shortcuts and closes with Escape.
+   - **Status:** ⏳ Unimplemented
+   - **Reason Deferred:** It is a separate discoverability improvement and does not affect the focus-window behavior.
+
+11. **Resume the last reading location** — Priority 46% (Nice to have) [Professionalism]
+   - **What:** Offer to restore the last page or ayah after the reader reloads the app.
+   - **Why:** A browser refresh or accidental tab close would not force readers to find their place again.
+   - **How:** Store the most recently followed ayah locally and show a small resume prompt on the next visit, with a clear option to dismiss it.
+   - **Status:** ⏳ Unimplemented
+   - **Reason Deferred:** This needs a separate privacy and persistence design for the reading session.
+
+12. **Add a high-contrast active-word option** — Priority 42% (Nice to have) [Best practices]
+   - **What:** Let readers choose a stronger contrast for the currently recited word and mistake markers.
+   - **Why:** More distinguishable highlights can help readers with low vision or glare on different displays.
+   - **How:** Add an accessible contrast setting that changes highlight colors while preserving the page artwork and text.
+   - **Status:** ⏳ Unimplemented
+   - **Reason Deferred:** The current task changes focus-window size only; color preferences need a broader accessibility pass.

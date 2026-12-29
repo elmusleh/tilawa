@@ -21,6 +21,7 @@ import {
   computeFocusCamera,
   computeTextureScale,
   defaultLineIndex,
+  focusVisibleLines,
   findLineIndex,
   MAX_ZOOM,
   MIN_ZOOM,
@@ -505,7 +506,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     btnZoomOut.disabled = z <= MIN_ZOOM + 0.005;
     btnZoomIn.disabled = z >= MAX_ZOOM - 0.005;
     btnLines.textContent = t(`${focusLines} lines`, `${arabicDigits(focusLines)} أسطر`);
-    btnLines.setAttribute("aria-label", t(`${focusLines} lines shown, click for more`, `${arabicDigits(focusLines)} أسطر معروضة، اضغط للمزيد`));
+    btnLines.setAttribute("aria-label", t(`${focusLines} lines selected; extra lines appear at page and chapter starts, click for more`, `${arabicDigits(focusLines)} أسطر محددة؛ تظهر أسطر إضافية عند بداية الصفحة والسورة، اضغط للمزيد`));
     syncAwakeButton();
     edges();
   }
@@ -944,7 +945,9 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     const z = activeZoom();
     let targetZoom = (wide ? 1.45 : closeZoom()) * z;
     if (viewMode === "focus") {
-      const band = computeFocusBand(activeLayout(), manualLine ?? 0);
+      const lay = activeLayout();
+      const lineIdx = manualLine ?? defaultLineIndex(lay);
+      const band = computeFocusBand(lay, lineIdx, focusVisibleLines(lay, lineIdx, focusLines));
       targetZoom = computeFocusCamera({ W, H, pw, ph, side: focus, band, userZoom: focusZoom, word: null }).zoom;
     }
     const { scale: next, cacheCap: cap } = computeTextureScale(pw, dpr, targetZoom, book.maxTextureSize);
@@ -1058,7 +1061,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
         manualLine ?? defaultLineIndex(lay),
       );
       if (!manualOverride && (wordOnPage || lockedAyah)) manualLine = lineIdx;
-      const band = computeFocusBand(lay, lineIdx, focusLines);
+      const band = computeFocusBand(lay, lineIdx, focusVisibleLines(lay, lineIdx, focusLines));
       const fc = computeFocusCamera({
         W,
         H,

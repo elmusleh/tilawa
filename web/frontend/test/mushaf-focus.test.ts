@@ -9,6 +9,7 @@ const {
   computeFocusCamera,
   computeTextureScale,
   defaultLineIndex,
+  focusVisibleLines,
   findLineIndex,
   MAX_ZOOM,
   MIN_ZOOM,
@@ -132,6 +133,27 @@ describe("3-line focus band", () => {
     expect(defaultLineIndex(opening)).toBe(1);
     const regular = makeLayout(3, false);
     expect(defaultLineIndex(regular)).toBe(0);
+  });
+
+  test("temporarily expands a 3-line preference at page and surah openings", () => {
+    const lay = makeLayout(10);
+    expect(focusVisibleLines(lay, 0, 3)).toBe(5);
+    expect(focusVisibleLines(lay, 1, 3)).toBe(5);
+    expect(focusVisibleLines(lay, 2, 3)).toBe(3);
+
+    lay.lines[6].kind = "sura";
+    lay.lines[7].kind = "basmala";
+    expect(focusVisibleLines(lay, 6, 3)).toBe(5);
+    expect(focusVisibleLines(lay, 7, 3)).toBe(5);
+    expect(focusVisibleLines(lay, 8, 3)).toBe(5);
+    expect(focusVisibleLines(lay, 9, 3)).toBe(5);
+    expect(focusVisibleLines(lay, 10, 3)).toBe(3);
+  });
+
+  test("does not override an explicit 5- or 7-line preference", () => {
+    const lay = makeLayout(10);
+    expect(focusVisibleLines(lay, 8, 5)).toBe(5);
+    expect(focusVisibleLines(lay, 8, 7)).toBe(7);
   });
 
   test("findLineIndex prioritizes current word, then locked ayah, then clamped fallback", () => {
