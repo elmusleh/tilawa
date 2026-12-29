@@ -1,7 +1,8 @@
 # Session Handoff
-- **Updated:** 2026-12-29 04:04
+- **Updated:** 2026-12-29 04:05
 - **Last Agent:** Copilot
-- **Branch / Base:** `feat/focus-page-openings` @ `6654355`
+- **Branch:** `feat/focus-page-openings`
+- **Feature Commit:** `452ee28`
 - **Worktree:** `/home/steve/dev/worktrees/tilawa/feat-focus-page-openings`
 - **Repository:** `/home/steve/dev/tilawa`
 
@@ -13,7 +14,8 @@ Let the reader compare different line-to-line movement styles without changing r
 - Camera and focus highlight use the selected easing together. Reduced-motion still makes movement immediate.
 - Added deterministic tests for cycling, speed order, and reduced-motion behavior.
 - Focused test file passes (19 tests); full frontend suite passes (25 files / 177 tests); frontend production build/typecheck passes.
-- Updated `todo.md`, changelog, suggestions, plan, and progress. Code/docs are pending commit.
+- Updated `todo.md`, changelog, suggestions, plan, and progress.
+- Committed as `452ee28`.
 
 ## Key Decisions & Findings
 - Keep the feature presentation-only: it does not change listener, tracker, or reading-position behavior.
@@ -29,7 +31,7 @@ Let the reader compare different line-to-line movement styles without changing r
 - `.ai-sync/PLAN.md`, `PROGRESS.md`, `HANDOFF.md` — task state.
 
 ## Exact Next Step
-1. Commit verified source, tests, and task documentation using explicit paths.
+1. No further work on selectable movement styles is pending.
 
 ## Blockers / Open Questions
 - None for the selectable movement styles.

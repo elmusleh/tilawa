@@ -27,4 +27,4 @@
 - [x] Save the choice locally and keep reduced-motion transitions immediate.
 - [x] Test mode cycling and that movement speeds differ.
 - [x] Run focused tests (19 passed), full frontend suite (177 passed), and production build/typecheck.
-- [ ] Commit implementation and documentation.
+- [x] Commit implementation and documentation (`452ee28`).

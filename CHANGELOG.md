@@ -3,7 +3,7 @@
 ## Unreleased
 
 ### Added
-- **Selectable focus movement styles (`web/frontend`)**: Added a saved toolbar control to compare quick, gentle and slow-scroll movement. Camera and focus highlight move together; reduced-motion preference still takes priority. Added timing and cycling tests; all 177 frontend tests and the production build pass.
+- **Selectable focus movement styles (`web/frontend`)**: Added a saved toolbar control to compare quick, gentle and slow-scroll movement. Camera and focus highlight move together; reduced-motion preference still takes priority. Added timing and cycling tests; all 177 frontend tests and the production build pass. Committed as `452ee28`.
 - **Gentler line-to-line movement (`web/frontend`)**: Slowed the focused camera and line highlight together for softer movement while reading; reduced-motion preferences still make the transition immediate. Added deterministic easing tests; all 177 frontend tests and the production build pass. Committed as `953eea1`.
 - **Reading-view follow-up checklist (`todo.md`)**: Documented completed reading-view requests and the evidence-led steps and acceptance criteria for investigating the unresolved final-word recognition issue; committed as `8082118`.
 - **Regular 3-line framing and same-page surah preview (`web/frontend`)**: Outside presentation fullscreen, the default 3-line view now leaves a little more room around the page; fullscreen and 5/7-line selections retain their existing framing. Near a surah ending, the focus window temporarily expands and shifts upward to reveal the next surah's title, basmala and opening text on the same page. Verified with the full 176-test frontend suite and production build; committed as `67416f7`.
