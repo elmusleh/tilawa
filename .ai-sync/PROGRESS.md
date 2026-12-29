@@ -30,7 +30,9 @@
 - [x] Commit implementation and documentation (`452ee28`).
 
 ## Text-focused 7-line fullscreen
-- [x] Fit the clear 7-line band and text block while cropping page side margins.
-- [x] Keep the crop centered before active-word tracking and preserve existing framing elsewhere.
-- [x] Run focused tests (20 passed), full frontend suite (178 passed), and production build/typecheck.
-- [x] Commit implementation and documentation (`cac3534`).
+- [ ] Reproduce and correct the reported extra page width in the actual fullscreen 7-line layout.
+
+## New reading-view follow-ups
+- [ ] Add an On/Off visibility toggle for “Worth a second look,” hidden in fullscreen at minimum.
+- [ ] Move Start recording / Recite again into the center of the reading-view toolbar.
+- [ ] Verify the 7-line fullscreen text crop against the user's actual layout before marking it complete.

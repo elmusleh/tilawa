@@ -25,11 +25,22 @@ excluded by the user are not tracked as work.
 - [x] **Selectable movement styles** — Let readers compare quick, gentle, and
   slow-scroll movement from the reading toolbar; save the selection locally and
   continue to honor reduced-motion settings.
-- [x] **Text-focused 7-line fullscreen framing** — In fullscreen 7-line mode,
-  crop the page side margins and center on the text while keeping the clear
-  seven-line band in view.
 
 ## Still to do
+
+### Reading-view follow-ups
+
+- [ ] **Toggle “Worth a second look” visibility** — Add an On/Off control for the
+  “Worth a second look” section. It should be possible to keep it hidden during
+  full-screen reading at minimum, without losing the ability to turn it back on.
+- [ ] **Move recitation actions into the reading toolbar** — Place Start recording
+  / Recite again in the center of the reading-view controls, so starting and
+  managing recitation is available in one convenient place.
+- [ ] **Fix 7-line fullscreen text framing** — The previous framing change did
+  not remove the extra page width in the user's fullscreen view. Reproduce this
+  in the actual fullscreen layout, then adjust the camera so the text area fills
+  the screen horizontally while all seven clear lines remain visible. Verify on
+  the user's reported layout before marking complete.
 
 ### Diagnose and resolve the final-word / next-chapter issue
 

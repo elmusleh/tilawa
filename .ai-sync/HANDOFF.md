@@ -1,37 +1,31 @@
 # Session Handoff
-- **Updated:** 2026-12-29 04:07
+- **Updated:** 2026-12-29 04:16
 - **Last Agent:** Copilot
-- **Branch:** `feat/focus-page-openings`
-- **Feature Commit:** `cac3534`
+- **Branch / Base:** `feat/focus-page-openings` @ `38713dc`
 - **Worktree:** `/home/steve/dev/worktrees/tilawa/feat-focus-page-openings`
 - **Repository:** `/home/steve/dev/tilawa`
 
 ## Goal
-In fullscreen 7-line focus, crop the page side margins and frame the text block without clipping the clear seven-line band.
+Record three new reading-view follow-ups in `todo.md`, and correct the status of fullscreen 7-line framing based on the user's report.
 
 ## Completed Since Last Handoff
-- Added a text-only camera-fit option and enabled it only for fullscreen 7-line focus.
-- Center the crop before active-word tracking; active-word tracking keeps its existing behavior.
-- Added camera tests for enlarged, centered framing and vertical fit.
-- Targeted tests pass (20); full frontend suite passes (25 files / 178 tests); production build/typecheck passes.
-- Updated `todo.md`, changelog, suggestions, plan, and progress.
-- Committed as `cac3534`.
+- Added todo items for toggling “Worth a second look,” moving Start recording / Recite again into the center of the reading toolbar, and correcting 7-line fullscreen framing.
+- Reclassified the earlier 7-line framing implementation as not yet verified/successful for the user's actual fullscreen layout.
+- Updated changelog and progress. Documentation changes are pending commit.
 
 ## Key Decisions & Findings
-- Fit the clear band plus a small vertical margin, not the soft neighboring-line preview, so 7 clear lines remain visible.
-- Use the Quran text-width proportion already used by mobile close zoom; center page when no word is active.
-- Preserve all other line-count/fullscreen framing and audio tracking behavior.
-- The final-word/end-of-surah recognition issue remains un-reproduced; evidence recording needs explicit user consent.
+- “Worth a second look” exists as a heading in `web/frontend/index.html`; user wants to control visibility and not see it during fullscreen reading at minimum.
+- The actual controls are created in `web/frontend/src/mushaf.ts`; recitation controls should join the center of that toolbar.
+- User reports the 7-line fullscreen layout still shows extra page width. Do not mark framing complete until reproducing and verifying against the actual layout.
 - `.ai-sync/PLAN.md` is ignored by `PLAN*.md`; keep it local and never force-add it.
 
 ## Files Changed
-- `web/frontend/src/mushaf/focus.ts`, `mushaf.ts` — text-only fullscreen camera fit.
-- `web/frontend/test/mushaf-focus.test.ts` — camera framing regression test.
-- `todo.md`, `CHANGELOG.md`, `SUGGESTIONS.md` — request and follow-up ideas.
+- `todo.md` — three pending reading-view requests and corrected framing status.
+- `CHANGELOG.md` — records checklist additions.
 - `.ai-sync/PLAN.md`, `PROGRESS.md`, `HANDOFF.md` — task state.
 
 ## Exact Next Step
-1. No further work on the requested framing is pending.
+1. Commit these documentation-only updates with explicit paths.
 
 ## Blockers / Open Questions
-- None for the requested 7-line fullscreen framing.
+- None for recording the tasks; reproducing fullscreen framing remains open work for the next implementation request.
