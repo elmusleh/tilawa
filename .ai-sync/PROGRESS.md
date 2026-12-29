@@ -36,3 +36,4 @@
 - [ ] Add an On/Off visibility toggle for “Worth a second look,” hidden in fullscreen at minimum.
 - [ ] Move Start recording / Recite again into the center of the reading-view toolbar.
 - [ ] Verify the 7-line fullscreen text crop against the user's actual layout before marking it complete.
+- [x] Record these requests in `todo.md` and commit the documentation (`ba387d2`).

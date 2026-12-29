@@ -3,7 +3,7 @@
 ## Unreleased
 
 ### Added
-- **Reading-view follow-up requests (`todo.md`)**: Added requests for a visibility toggle for “Worth a second look” (hidden in fullscreen at minimum), moving Start recording / Recite again into the middle of the reading toolbar, and reproducing/fixing 7-line fullscreen framing that still shows extra page width.
+- **Reading-view follow-up requests (`todo.md`)**: Added requests for a visibility toggle for “Worth a second look” (hidden in fullscreen at minimum), moving Start recording / Recite again into the middle of the reading toolbar, and reproducing/fixing 7-line fullscreen framing that still shows extra page width. Committed as `ba387d2`.
 - **Text-focused 7-line fullscreen framing (`web/frontend`)**: Fullscreen 7-line focus now crops page side margins and centers on the text block, while preserving the full-clarity seven-line window. Verified with the full 178-test frontend suite and production build; committed as `cac3534`.
 - **Selectable focus movement styles (`web/frontend`)**: Added a saved toolbar control to compare quick, gentle and slow-scroll movement. Camera and focus highlight move together; reduced-motion preference still takes priority. Added timing and cycling tests; all 177 frontend tests and the production build pass. Committed as `452ee28`.
 - **Gentler line-to-line movement (`web/frontend`)**: Slowed the focused camera and line highlight together for softer movement while reading; reduced-motion preferences still make the transition immediate. Added deterministic easing tests; all 177 frontend tests and the production build pass. Committed as `953eea1`.
