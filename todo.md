@@ -44,6 +44,18 @@ excluded by the user are not tracked as work.
   - Toolbar buttons dynamically update aria-pressed state based on listening mode.
 - [x] **Fix 7-line fullscreen text framing** — Fixed by ensuring `textOnly` flag is consistently passed to `computeFocusCamera` in both the main camera path (line ~1213) and the `refreshTextureScale()` function (line ~1088). Previously, the texture scale refresh was not using `textOnly`, causing the page to be rendered at full width. Now 7-line fullscreen mode properly crops page side margins and centers on the text block while preserving the full-clarity seven-line window. Verified with all 178 frontend tests passing and production build succeeds.
 
+### Audio recognition stopping at chapter endings — Diagnostic findings
+
+**Investigated:** The `follow()` function in mushaf.ts handles page turning when the last word on a page is reached. The condition `i === pageStart[p] - 1 && w === (wordsOf(i)?.length ?? 0) - 1` triggers a page turn after `END_TURN` ms delay.
+
+**Potential issue:** When a chapter ends in the middle of a page (not at the page boundary), the `follow()` function's page-turn logic doesn't trigger because `i !== pageStart[p] - 1`. This means the recitation display doesn't advance to the next page, and the mushaf view stays on the same page even though the recitation has moved to the next surah.
+
+**Root cause hypothesis:** The display doesn't update when crossing a surah boundary within the same page. The `showWord()` function in main.ts updates the text display and calls `mushaf?.follow()`, but if the surah changes, the `shown` variable in RecitationView doesn't reset, and the page doesn't turn.
+
+**Recommended fix:** In `follow()`, also check if the surah has changed since the last follow call. If `s` (current surah) differs from the previous locked surah, trigger a page navigation to ensure the new surah is visible.
+
+**Status:** Requires reproduction on actual user layout. The fix should be applied to `mushaf.ts` `follow()` function and `main.ts` `showWord()` function.
+
 ### Diagnose and resolve the final-word / next-chapter issue
 
 **Status:** Needs a reproduction. The user is not yet sure whether it happens in
