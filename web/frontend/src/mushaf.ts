@@ -13,7 +13,7 @@
 
 import "./mushaf.css";
 import { fetchFieldData } from "./field";
-import { AR } from "./i18n";
+import { AR, t } from "./i18n";
 import { ayahKey, splitDisplayWords, type QuranText } from "./lib/quran-words";
 import { ScreenWakeController, type WakeLockState } from "./lib/wake-lock";
 import {
@@ -25,11 +25,11 @@ import {
   focusVisibleLines,
   findLineIndex,
   hasUpcomingSurah,
-  lineWordProgress,
   MAX_ZOOM,
   MIN_ZOOM,
   normalizeFocusMotionMode,
   normalizeVisibleLines,
+  pageStackStepUv,
   stepVisibleLines,
   stepZoomLevel,
   type FocusMotionMode,
@@ -329,9 +329,11 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
   const PREF_AWAKE = "tilawa:mushaf-awake";
   const PREF_LINES = "tilawa:mushaf-lines";
   const PREF_WORTH = "tilawa:mushaf-worth";
+  const PREF_CROP = "tilawa:mushaf-crop-borders";
+  const PREF_STAY_NEAR = "tilawa:mushaf-stay-near";
   const PREF_FOCUS_MOTION = "tilawa:mushaf-focus-motion";
   const loadFocusMotion = (): FocusMotionMode => {
-    try { return normalizeFocusMotionMode(localStorage.getItem(PREF_FOCUS_MOTION)); } catch { return "glide"; }
+    try { return normalizeFocusMotionMode(localStorage.getItem(PREF_FOCUS_MOTION)); } catch { return "gentle"; }
   };
   const loadLines = (): VisibleLines => {
     try { return normalizeVisibleLines(Number(localStorage.getItem(PREF_LINES)) || 3); } catch { return 3; }
@@ -351,6 +353,12 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
   const loadWorth = (): boolean => {
     try { return localStorage.getItem(PREF_WORTH) !== "0"; } catch { return true; }
   };
+  const loadCropBorders = (): boolean => {
+    try { return localStorage.getItem(PREF_CROP) !== "0"; } catch { return true; }
+  };
+  const loadStayNear = (): boolean => {
+    try { return localStorage.getItem(PREF_STAY_NEAR) === "1"; } catch { return false; }
+  };
 
   const darkMedia = typeof window !== "undefined" && window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
   let themePrefs = loadThemePrefs();
@@ -367,7 +375,13 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
   let bookZoom = 1;
   let keepAwake = loadAwake();
   let worthVisible = loadWorth();
+  let cropBorders = loadCropBorders();
+  let stayNearPage = loadStayNear();
   document.body.classList.toggle("mushaf-hide-notes", !worthVisible);
+
+  // Accidental-jump tracking during live recitation.
+  let lastSteadyLoc: { page: number; surah: number; ayah: number; index: number } | null = null;
+  let jumpActionTarget: number | null = null;
 
   const activeZoom = () => (viewMode === "focus" ? focusZoom : bookZoom);
   let lockedAyah: string | null = null;
@@ -432,10 +446,29 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     onMotion: (m) => setFocusMotion(m),
     onKeepAwake: (on) => setKeepAwake(on),
     onWorthVisible: (on) => setWorthVisible(on),
+    onCropBorders: (on) => setCropBorders(on),
+    onStayNearPage: (on) => setStayNearPage(on),
     onThemeMode: (m) => setThemeMode(m),
     onNightPalette: (p) => setNightPalette(p),
     onPresent: (on) => setPresent(on),
     onReciteToggle: () => api.onReciteToggle?.(),
+    onJumpAction: () => {
+      const targetIdx = jumpActionTarget;
+      jumpActionTarget = null;
+      ribbon.setJumpBanner(null);
+      if (targetIdx !== null) {
+        const [s, a] = ref(targetIdx);
+        const p = pageOf(targetIdx);
+        lastSteadyLoc = { page: p, surah: s, ayah: a, index: targetIdx };
+        lockedAyah = `${s}:${a}`;
+        manualOverride = false;
+        void show(targetIdx);
+      }
+    },
+    onJumpDismiss: () => {
+      jumpActionTarget = null;
+      ribbon.setJumpBanner(null);
+    },
   });
 
   function syncLocation(p: number, lay: ReturnType<typeof activeLayout>, lineIdx: number) {
@@ -464,7 +497,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
       surah = (surahOf[ayahIndex] ?? 0) + 1;
     }
     ayahIndex = Math.max(0, Math.min(total - 1, ayahIndex < 0 ? (surahStart[surah - 1] ?? 0) : ayahIndex));
-    const name = meta.namesAr[surah - 1] ?? "";
+    const name = (AR ? meta.namesAr[surah - 1] : meta.names[surah - 1]) ?? "";
     const juz = lastAtOrBefore(data.juz, ayahIndex) + 1;
     ribbon.syncLocation(name, p, juz);
   }
@@ -518,6 +551,24 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     document.body.classList.toggle("mushaf-hide-notes", !on);
     syncControls();
     wake();
+  }
+
+  function setCropBorders(on: boolean) {
+    cropBorders = on;
+    try { localStorage.setItem(PREF_CROP, on ? "1" : "0"); } catch {}
+    syncControls();
+    scheduleScaleRefresh();
+    wake();
+  }
+
+  function setStayNearPage(on: boolean) {
+    stayNearPage = on;
+    try { localStorage.setItem(PREF_STAY_NEAR, on ? "1" : "0"); } catch {}
+    if (!on) {
+      jumpActionTarget = null;
+      ribbon.setJumpBanner(null);
+    }
+    syncControls();
   }
 
   function pokeHud() {
@@ -577,6 +628,8 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
       wakeSupported: wakeCtrl.supported,
       wakeState,
       worthVisible,
+      cropBorders,
+      stayNearPage,
       themeMode: themePrefs.mode,
       resolvedTheme,
       nightPalette: themePrefs.night,
@@ -742,11 +795,33 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     const w = waiters; waiters = []; w.forEach((r) => r());
   }
 
-  /** A step as the reader means it: on a phone or in 3-line focus, to the facing page first, then over the leaf. */
+  /** Seamless vertical page transition in Focus mode (no 3D leaf flip when moving ±1 page). */
+  function transitionFocusAdjacentPage(targetPage: number): boolean {
+    if (viewMode !== "focus" || running || leaves.length) return false;
+    const curPage = activePage();
+    const dir = targetPage - curPage;
+    if (Math.abs(dir) !== 1 || curPage <= 2 || targetPage <= 2 || targetPage < 1 || targetPage > last()) return false;
+    const stepUv = pageStackStepUv(cropBorders);
+    const stepWorldY = stepUv * ph;
+    at = norm(targetPage);
+    baseR = at;
+    baseL = at + 1;
+    head = goal = at;
+    focus = targetPage % 2 ? "r" : "l";
+    focusMotionCtrl.shiftPage(targetPage, -dir * stepUv, dir * stepWorldY);
+    cam.y += dir * stepWorldY;
+    edges();
+    api.onTurn?.(targetPage);
+    wake();
+    return true;
+  }
+
+  /** A step as the reader means it: in focus mode, scrolls seamlessly across adjacent pages; in book mode, turns leaves. */
   function step(dir: 1 | -1, landAtBottom = false) {
     api.onUser?.();
     manualOverride = true;
     manualLine = landAtBottom ? 999 : null;
+    if (viewMode === "focus" && transitionFocusAdjacentPage(activePage() + dir)) return;
     focusMotionCtrl.reset();
     if (!wide || viewMode === "focus") {
       if (dir > 0 && focus === "r" && at + 1 <= last()) { focus = "l"; edges(); wake(); return; }
@@ -1010,9 +1085,9 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
       const lay = activeLayout();
       const lineIdx = manualLine ?? defaultLineIndex(lay);
       const visibleLines = focusVisibleLines(lay, lineIdx, focusLines);
-      const band = computeFocusBand(lay, lineIdx, visibleLines, hasUpcomingSurah(lay, lineIdx));
-      const pageScale = !presenting && visibleLines === 3 ? 0.88 : 1;
-      targetZoom = computeFocusCamera({ W, H, pw, ph, side: focus, band, userZoom: focusZoom, pageScale, textOnly: presenting && visibleLines === 7, word: null }).zoom;
+      const band = computeFocusBand(lay, lineIdx, visibleLines, hasUpcomingSurah(lay, lineIdx), !(lay?.opening ?? false));
+      const pageScale = !cropBorders && !presenting && visibleLines === 3 ? 0.88 : 1;
+      targetZoom = computeFocusCamera({ W, H, pw, ph, side: focus, band, userZoom: focusZoom, pageScale, textOnly: cropBorders, word: null }).zoom;
     }
     const { scale: next, cacheCap: cap } = computeTextureScale(pw, dpr, targetZoom, book.maxTextureSize);
     cacheCap = cap;
@@ -1130,9 +1205,8 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
         effectiveLines = visibleLines;
         syncControls();
       }
-      const isContinuousFlow = focusMotion === "flow" && !manualOverride && !!wordOnPage;
-      const flowAdvance = isContinuousFlow ? lineWordProgress(lay, lineIdx, wordOnPage.k) : 0;
-      const band = computeFocusBand(lay, lineIdx, visibleLines, hasUpcomingSurah(lay, lineIdx), flowAdvance);
+      const continuousPages = !(lay?.opening ?? false);
+      const band = computeFocusBand(lay, lineIdx, visibleLines, hasUpcomingSurah(lay, lineIdx), continuousPages);
       syncLocation(p, lay, lineIdx);
       const fc = computeFocusCamera({
         W,
@@ -1142,8 +1216,8 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
         side: focus,
         band,
         userZoom: focusZoom,
-        pageScale: !presenting && visibleLines === 3 ? 0.88 : 1,
-        textOnly: presenting && visibleLines === 7,
+        pageScale: !cropBorders && !presenting && visibleLines === 3 ? 0.88 : 1,
+        textOnly: cropBorders,
         manualPanX,
       });
       zoom = fc.zoom;
@@ -1166,7 +1240,6 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
         dt,
         focusMotion,
         reduced,
-        isContinuousFlow,
       );
       lastFocusState = stepped.state;
       ty = stepped.state.ty;
@@ -1231,13 +1304,19 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     rest(true, baseR, TR);
     if (!leaves.length) {
       prepare(baseL, false); prepare(baseR, false);
-      // At rest, the spreads either side, so a turn by hand starts at once.
-      if (!running) for (const p of [at + 2, at + 3, at - 2, at - 1]) prepare(p, false);
+      // Pre-render adjacent pages so continuous vertical scrolling and manual page turns are always sharp.
+      if (!running) {
+        const curP = activePage();
+        for (const p of [curP - 1, curP + 1, at + 2, at + 3, at - 2, at - 1]) prepare(p, false);
+      }
     }
     for (const { leaf: l, pose } of poses) sheets.push({ data: geom(pose), fresh: true, mirror: l.mirror, front: blank(texture(l.front, l.lo)), back: texture(l.back, l.lo) });
     for (const a of arts.values()) if (a.moving && a.used === t) busy = true;
 
     // The book stays centred in the box, below the headroom.
+    const curP = activePage();
+    const curOpening = activeLayout()?.opening ?? (curP <= 2);
+    const stepUv = pageStackStepUv(cropBorders);
     const focusWin: FocusWindow | undefined = focusMix > 0.001 ? {
       mix: focusMix,
       side: focus === "r" ? 1 : -1,
@@ -1246,6 +1325,14 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
       feather: lastFocusState.feather,
       lineMid: lastFocusState.lineMid,
       lineHalf: lastFocusState.lineHalf,
+      cropX: cropBorders && !curOpening ? 0.088 : 0,
+      cropY: cropBorders && !curOpening ? 0.075 : 0,
+      stack: focusedNow && !curOpening ? {
+        prevTex: curP > 2 ? best(curP - 1) : null,
+        nextTex: curP < last() ? best(curP + 1) : null,
+        stepUv,
+        stepWorldY: stepUv * ph,
+      } : undefined,
     } : undefined;
     book.render({ ...cam, y: cam.y + lift / 2 / cam.zoom }, sheets, TL, TR, focusWin, {
       night: resolvedTheme === "night",
@@ -1268,12 +1355,46 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
   // Turning on at a page's last word. Until the reciter moves on, that word doesn't pull the book back.
   const END_TURN = 600;
   let endTimer = 0, turnedFor: string | null = null;
-  /** Frames the page an ayah is on (on a phone), turning to it first if it's elsewhere. */
+  /** Frames the page an ayah is on; in Focus mode, scrolls seamlessly across adjacent pages. */
   function show(i: number): Promise<void> {
     const p = pageOf(i);
+    if (viewMode === "focus" && transitionFocusAdjacentPage(p)) return Promise.resolve();
     focus = p % 2 ? "r" : "l";
     if (norm(p) === at && !running) { overview = mode === "search"; wake(); return Promise.resolve(); }
     return seek(p);
+  }
+
+  /** Evaluates whether a recitation target is a sudden distant jump (> 2 pages) and handles Go-back / Stay-near. */
+  function guardRecitationJump(i: number, s: number, a: number): boolean {
+    const p = pageOf(i);
+    if (!readingOn) return true;
+    if (lastSteadyLoc && Math.abs(p - lastSteadyLoc.page) > 2) {
+      const fromSurah = (AR ? meta.namesAr[lastSteadyLoc.surah - 1] : meta.names[lastSteadyLoc.surah - 1]) ?? "";
+      const toSurah = (AR ? meta.namesAr[s - 1] : meta.names[s - 1]) ?? "";
+      if (stayNearPage) {
+        jumpActionTarget = i;
+        ribbon.setJumpBanner({
+          kind: "blocked",
+          fromSurah,
+          fromPage: lastSteadyLoc.page,
+          toSurah,
+          toPage: p,
+          actionLabel: t("Go there", "انتقل إليها"),
+        });
+        return false;
+      }
+      jumpActionTarget = lastSteadyLoc.index;
+      ribbon.setJumpBanner({
+        kind: "jumped",
+        fromSurah,
+        fromPage: lastSteadyLoc.page,
+        toSurah,
+        toPage: p,
+        actionLabel: t("Go back", "العودة"),
+      });
+    }
+    lastSteadyLoc = { page: p, surah: s, ayah: a, index: i };
+    return true;
   }
 
   const api: Mushaf = {
@@ -1288,9 +1409,10 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
       if (candidates.length) void seek(pageOf(candidates[0]));
     },
     lock(i) {
+      const [s, a] = ref(i);
+      if (!guardRecitationJump(i, s, a)) return Promise.resolve();
       const first = mode !== "lock";
       mode = "lock";
-      const [s, a] = ref(i);
       lockedAyah = `${s}:${a}`;
       manualOverride = false;
       const arrived = show(i);
@@ -1317,6 +1439,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     },
     follow(s, a, w) {
       const i = index(s, a), p = pageOf(i), k = `${s}:${a}:${w}`;
+      if (!guardRecitationJump(i, s, a)) return;
       lockedAyah = `${s}:${a}`;
       manualOverride = false;
       if (k !== turnedFor && (norm(p) !== at || focus !== (p % 2 ? "r" : "l"))) void show(i);
@@ -1351,6 +1474,11 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     onReciteToggle: null,
     reading(on) {
       readingOn = on;
+      if (!on) {
+        lastSteadyLoc = null;
+        jumpActionTarget = null;
+        ribbon.setJumpBanner(null);
+      }
       void wakeCtrl.setReason("reading", on);
       syncControls();
       wake();

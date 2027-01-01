@@ -3,6 +3,12 @@
 ## Unreleased
 
 ### Added
+- **Fullscreen auto-hide, localized location bar, text-fill cropping, continuous PDF-style page flow, and motion-safe jump protection (`web/frontend`)**:
+  - Always hide "Worth a second look" cards (`#notes-wrap`, `#summary`, `.mushaf-summary-pill`) in fullscreen presentation mode so mistake cards never block the Quran text.
+  - Localized the bottom Surah · Page · Juz bar to match English or Arabic, enlarged and bolded the page/juz numbers for distance readability, and added a brief `+N` / `−N` page-change delta badge.
+  - Added **Fit text (hide borders)** (ON by default in Focus mode, toggleable in Settings) to crop outer ornamental frames and margins so Quran text fills the screen width cleanly.
+  - Added **continuous vertical page stacking** in Focus mode (`gl.ts` + `mushaf.ts`) so the previous and next pages flow seamlessly above and below the current page like a vertical PDF scroll, with zero 3D flip interruption across adjacent pages.
+  - Replaced line movement with two motion-sickness-safe modes: **Gentle scroll** (critically-damped bounce-free teleprompter glide) and **Still (no scroll)**, plus a one-tap **"Go back"** banner on distant recitation jumps (> 2 pages) and a **"Stay near current page"** lock in Settings.
 - **Unified reading ribbon, system theme & night palette, distinct movement styles, and page-anchored zoom (`web/frontend`)**:
   - Replaced the scattered reading toolbar and separate Start/Stop dock with one centered floating ribbon featuring an animated, voice-reactive center record button (idle breathing halo, download progress ring, live voice-level pulse while listening, replay on stop).
   - Moved the Arabic surah, page, and juz bar right above the center of the bottom ribbon.

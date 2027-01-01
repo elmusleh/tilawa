@@ -178,8 +178,9 @@ function invert(m: M): M {
 const VS = `#version 300 es
 in vec3 aPos; in vec3 aNorm; in vec2 aUV;
 uniform mat4 uVP, uLight;
+uniform float uYShift;
 out vec3 vPos; out vec3 vNorm; out vec2 vUV; out vec4 vLS;
-void main() { vPos = aPos; vNorm = aNorm; vUV = aUV; vLS = uLight * vec4(aPos, 1.0); gl_Position = uVP * vec4(aPos, 1.0); }`;
+void main() { vec3 pos = aPos + vec3(0.0, uYShift, 0.0); vPos = pos; vNorm = aNorm; vUV = aUV; vLS = uLight * vec4(pos, 1.0); gl_Position = uVP * vec4(pos, 1.0); }`;
 
 // The shadow pass also packs depth into a colour target: the soft-shadow blocker search reads that, so the depth
 // texture is only ever sampled with comparison (one texture under two samplers is slow on ANGLE's Metal backend).
@@ -195,7 +196,7 @@ uniform sampler2D uFront, uBack, uDepth;
 uniform sampler2DShadow uShadow;
 uniform int uMode;
 uniform bool uShadows, uReceive;
-uniform float uMirror, uTexel, uRange, uWorldTexel, uAlpha, uFocusMix, uNightMode;
+uniform float uMirror, uTexel, uRange, uWorldTexel, uAlpha, uFocusMix, uNightMode, uUvOffset, uCropX, uCropY;
 uniform vec3 uL, uEye, uFocusBand, uPaperColor;
 uniform vec2 uCover, uFocusLine;
 out vec4 o;
@@ -254,10 +255,21 @@ void main() {
     float lit = mix(light(n, sh), 1.0, uFocusMix * 0.85);
     float alpha = uAlpha;
     if (uFocusMix > 0.001) {
-      float topA = smoothstep(uFocusBand.x - uFocusBand.z, uFocusBand.x, vUV.y);
-      float botA = 1.0 - smoothstep(uFocusBand.y, uFocusBand.y + uFocusBand.z, vUV.y);
+      float cy = vUV.y + uUvOffset;
+      float topA = smoothstep(uFocusBand.x - uFocusBand.z, uFocusBand.x, cy);
+      float botA = 1.0 - smoothstep(uFocusBand.y, uFocusBand.y + uFocusBand.z, cy);
       alpha *= mix(1.0, topA * botA, uFocusMix);
-      float distLine = abs(vUV.y - uFocusLine.x);
+      if (uCropX > 0.001) {
+        float lx = smoothstep(uCropX - 0.015, uCropX, uf);
+        float rx = 1.0 - smoothstep(1.0 - uCropX, 1.0 - uCropX + 0.015, uf);
+        alpha *= mix(1.0, lx * rx, uFocusMix);
+      }
+      if (uCropY > 0.001) {
+        float ty = smoothstep(uCropY - 0.018, uCropY, vUV.y);
+        float by = 1.0 - smoothstep(1.0 - uCropY, 1.0 - uCropY + 0.018, vUV.y);
+        alpha *= mix(1.0, ty * by, uFocusMix);
+      }
+      float distLine = abs(cy - uFocusLine.x);
       float isCur = 1.0 - smoothstep(uFocusLine.y * 0.85, uFocusLine.y * 1.25, distLine);
       if (uNightMode > 0.5) {
         // In night mode, keep ALL visible text inside the focus band at full contrast (never greyed out).
@@ -315,17 +327,28 @@ void main() {
 export interface SheetDraw { data: Float32Array; fresh: boolean; mirror: boolean; front: WebGLTexture; back: WebGLTexture | null }
 export interface Camera { x: number; y: number; zoom: number; tilt: number; yaw: number }
 export interface FocusWindow {
-  /** 0 = normal book, 1 = focused 3-line reading strip. */
+  /** 0 = normal book, 1 = focused reading strip. */
   mix: number;
   /** Active page side: 1 = right (mirror), -1 = left. */
   side: 1 | -1;
-  /** Full-clarity band top, bottom and feather in page UV (0..1). */
+  /** Full-clarity band top, bottom and feather in page UV (may extend past 0..1 in continuous flow). */
   top: number;
   bot: number;
   feather: number;
-  /** Active line vertical center and half-height in page UV (0..1). */
+  /** Active line vertical center and half-height in page UV. */
   lineMid: number;
   lineHalf: number;
+  /** Crop left/right ornamental frame margins in Focus mode so text fills the view. */
+  cropX?: number;
+  /** Crop top/bottom ornamental frame margins for seamless stacked pages. */
+  cropY?: number;
+  /** Optional vertically-stacked neighbor pages for PDF-style continuous scrolling. */
+  stack?: {
+    prevTex: WebGLTexture | null;
+    nextTex: WebGLTexture | null;
+    stepUv: number;
+    stepWorldY: number;
+  };
 }
 
 export class BookGL {
@@ -366,7 +389,7 @@ export class BookGL {
     this.maxTextureSize = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)) || 4096;
     this.prog = this.program(VS, FS);
     this.depthProg = this.program(VS, FS_DEPTH);
-    for (const n of ["uVP", "uLight", "uFront", "uBack", "uDepth", "uShadow", "uShadows", "uReceive", "uMode", "uMirror", "uTexel", "uRange", "uWorldTexel", "uAlpha", "uFocusMix", "uNightMode", "uPaperColor", "uFocusBand", "uFocusLine", "uL", "uEye", "uCover"]) this.u[n] = gl.getUniformLocation(this.prog, n);
+    for (const n of ["uVP", "uLight", "uYShift", "uFront", "uBack", "uDepth", "uShadow", "uShadows", "uReceive", "uMode", "uMirror", "uTexel", "uRange", "uWorldTexel", "uAlpha", "uFocusMix", "uNightMode", "uUvOffset", "uCropX", "uCropY", "uPaperColor", "uFocusBand", "uFocusLine", "uL", "uEye", "uCover"]) this.u[n] = gl.getUniformLocation(this.prog, n);
     for (const n of ["uVP", "uLight"]) this.du[n] = gl.getUniformLocation(this.depthProg, n);
     const idx: number[] = [];
     for (let j = 0; j < NY; j++)
@@ -606,14 +629,27 @@ export class BookGL {
       bind(ground); draw(ground);
     }
 
-    const drawMesh = (m: Mesh, alpha: number, focusMix: number) => {
+    const drawMesh = (
+      m: Mesh,
+      alpha: number,
+      focusMix: number,
+      yShift = 0,
+      uvOffset = 0,
+      cropX = 0,
+      cropY = 0,
+      frontOverride?: WebGLTexture | null,
+    ) => {
       gl.uniform1i(this.u.uReceive, leaves.includes(m) ? 0 : 1);
       gl.uniform1i(this.u.uMode, m.mode);
       gl.uniform1f(this.u.uMirror, m.mirror ? 1 : 0);
       gl.uniform1f(this.u.uAlpha, alpha);
       gl.uniform1f(this.u.uFocusMix, focusMix);
+      gl.uniform1f(this.u.uYShift, yShift);
+      gl.uniform1f(this.u.uUvOffset, uvOffset);
+      gl.uniform1f(this.u.uCropX, cropX);
+      gl.uniform1f(this.u.uCropY, cropY);
       gl.frontFace(m.mirror ? gl.CW : gl.CCW);
-      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, m.front ?? this.blank);
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, frontOverride ?? m.front ?? this.blank);
       gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, m.back ?? this.blank);
       bind(m); draw(m);
     };
@@ -629,9 +665,17 @@ export class BookGL {
         gl.depthMask(true);
         for (const m of meshes.slice(0, 6)) if (!isActiveSheet(m)) drawMesh(m, restAlpha, 0);
       }
-      // Active focused page (and any turning leaves) blended cleanly with feathered top/bottom edges.
+      // Active focused page + optional vertically-stacked prev/next pages blended cleanly.
       gl.depthMask(false);
-      for (const m of meshes.slice(4, 6)) if (isActiveSheet(m)) drawMesh(m, 1, fMix);
+      const cropX = focus?.cropX ?? 0;
+      const cropY = focus?.cropY ?? 0;
+      const stack = focus?.stack;
+      for (const m of meshes.slice(4, 6)) {
+        if (!isActiveSheet(m)) continue;
+        if (stack?.prevTex) drawMesh(m, 1, fMix, stack.stepWorldY, -stack.stepUv, cropX, cropY, stack.prevTex);
+        drawMesh(m, 1, fMix, 0, 0, cropX, cropY);
+        if (stack?.nextTex) drawMesh(m, 1, fMix, -stack.stepWorldY, stack.stepUv, cropX, cropY, stack.nextTex);
+      }
       for (const m of leaves) drawMesh(m, restAlpha > 0.005 ? Math.max(restAlpha, 0.85) : 1, 0);
       gl.depthMask(true);
     }

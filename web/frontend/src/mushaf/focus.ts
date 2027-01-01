@@ -1,7 +1,8 @@
 /**
- * Pure geometry, camera math, and line-movement controller for the mushaf's reading focus mode and user zoom.
- * Kept DOM- and WebGL-free so every edge case (opening pages, page boundaries, page-anchored zoom,
- * distinct movement styles, and high-DPI texture scaling) can be verified deterministically in unit tests.
+ * Pure geometry, camera math, and motion-safe line controller for the mushaf's reading focus mode.
+ * Kept DOM- and WebGL-free so every edge case (opening pages, continuous vertical page flow,
+ * text-fill border cropping, critically-damped gentle scroll, and stationary still mode) can be
+ * verified deterministically in unit tests.
  */
 
 import { PH, PW, type Layout, type Word } from "./page";
@@ -12,15 +13,18 @@ export const ZOOM_STOPS = [0.6, 0.75, 0.9, 1.0, 1.15, 1.3, 1.5, 1.75, 2.0, 2.25,
 export const MIN_ZOOM = 0.5;
 export const MAX_ZOOM = 2.5;
 
-export const FOCUS_MOTION_MODES = ["jump", "glide", "flow"] as const;
+/**
+ * Two motion-sickness-safe reading movement styles:
+ * - `gentle`: critically-damped teleprompter scroll (continuous velocity, zero bounce, zero sudden jerks).
+ * - `still`: stationary page — only the active-line highlight moves; the page shifts only when a line leaves the window.
+ */
+export const FOCUS_MOTION_MODES = ["gentle", "still"] as const;
 export type FocusMotionMode = (typeof FOCUS_MOTION_MODES)[number];
 
 /** Maps current or legacy saved movement-style names onto a valid FocusMotionMode. */
 export function normalizeFocusMotionMode(raw: string | null | undefined): FocusMotionMode {
-  if (raw === "jump" || raw === "quick") return "jump";
-  if (raw === "flow" || raw === "scroll") return "flow";
-  if (raw === "glide" || raw === "gentle") return "glide";
-  return "glide";
+  if (raw === "still" || raw === "jump" || raw === "quick") return "still";
+  return "gentle";
 }
 
 /** Cycles through focus movement styles. */
@@ -29,15 +33,13 @@ export function stepFocusMotionMode(current: FocusMotionMode): FocusMotionMode {
   return FOCUS_MOTION_MODES[(index + 1) % FOCUS_MOTION_MODES.length];
 }
 
-/** Smooth cubic ease-in-out curve for Glide / Flow transitions. */
-export function easeInOutCubic(t: number): number {
-  const x = clamp(t, 0, 1);
-  return x < 0.5 ? 4 * x * x * x : 1 - ((-2 * x + 2) ** 3) / 2;
-}
+/** Vertical distance between consecutive stacked pages in UV units (cropped vs full-border). */
+export const STACK_STEP_CROPPED = 0.84;
+export const STACK_STEP_FULL = 1.02;
 
-const GLIDE_DURATION_MS = 520;
-const FLOW_STEP_DURATION_MS = 1050;
-const FLOW_DRIFT_TAU_MS = 700;
+export function pageStackStepUv(cropBorders: boolean): number {
+  return cropBorders ? STACK_STEP_CROPPED : STACK_STEP_FULL;
+}
 
 export interface FocusVisualState {
   top: number;
@@ -48,117 +50,119 @@ export interface FocusVisualState {
   ty: number;
 }
 
+interface SpringScalar {
+  pos: number;
+  vel: number;
+}
+
 /**
- * Dedicated line-to-line movement controller, independent of zoom/tilt camera smoothing.
- * - `jump`: immediate snap to the new line.
- * - `glide`: clear 520ms cubic ease-in-out slide when the target line changes.
- * - `flow`: continuous slow drift following progress across the current line, and gentle 1050ms slide on manual steps.
+ * Exact analytical critically-damped spring step.
+ * Guarantees smooth C1 velocity continuity across changing targets with zero overshoot and zero sudden snaps.
+ */
+function stepCriticallyDamped(s: SpringScalar, target: number, dtSec: number, omega: number): SpringScalar {
+  if (dtSec <= 0) return s;
+  const x = s.pos - target;
+  const exp = Math.exp(-omega * dtSec);
+  const a = x;
+  const b = s.vel + omega * x;
+  const nextPos = target + (a + b * dtSec) * exp;
+  const nextVel = (b - omega * (a + b * dtSec)) * exp;
+  return { pos: nextPos, vel: nextVel };
+}
+
+const GENTLE_OMEGA = 4.4; // smooth ~0.9s critically-damped settle
+
+/**
+ * Dedicated motion-safe line-to-line controller, independent of zoom/tilt camera smoothing.
+ * Supports seamless vertical coordinate shifts (`shiftPage`) when scrolling continuously across page boundaries.
  */
 export class FocusMotionController {
-  private current: FocusVisualState | null = null;
-  private from: FocusVisualState | null = null;
-  private target: FocusVisualState | null = null;
+  private top: SpringScalar | null = null;
+  private bot: SpringScalar | null = null;
+  private feather: SpringScalar | null = null;
+  private lineMid: SpringScalar | null = null;
+  private lineHalf: SpringScalar | null = null;
+  private ty: SpringScalar | null = null;
   private page = 0;
-  private elapsed = 0;
-  private duration = 0;
 
   reset() {
-    this.current = null;
-    this.from = null;
-    this.target = null;
+    this.top = this.bot = this.feather = this.lineMid = this.lineHalf = this.ty = null;
     this.page = 0;
-    this.elapsed = 0;
-    this.duration = 0;
+  }
+
+  /**
+   * Shifts internal positions seamlessly when moving from page `p` to `p + dir` in continuous vertical flow,
+   * so there is zero jump or velocity break across the page boundary.
+   */
+  shiftPage(newPage: number, deltaUv: number, deltaWorldY: number) {
+    this.page = newPage;
+    if (this.top) this.top.pos += deltaUv;
+    if (this.bot) this.bot.pos += deltaUv;
+    if (this.lineMid) this.lineMid.pos += deltaUv;
+    if (this.ty) this.ty.pos += deltaWorldY;
   }
 
   step(
     page: number,
     nextTarget: FocusVisualState,
-    dt: number,
+    dtMs: number,
     mode: FocusMotionMode,
     reducedMotion: boolean,
-    isContinuousDrift = false,
   ): { state: FocusVisualState; moving: boolean } {
-    const safeDt = Math.max(0, dt);
+    const safeDtSec = Math.max(0, dtMs) / 1000;
 
-    // First frame, page change, instant Jump mode, or reduced-motion: snap cleanly.
-    if (!this.current || this.page !== page || mode === "jump" || reducedMotion) {
+    // First frame, non-contiguous page jump, Still mode, or reduced-motion: settle immediately with zero scroll motion.
+    if (!this.top || !this.bot || !this.feather || !this.lineMid || !this.lineHalf || !this.ty || this.page !== page || mode === "still" || reducedMotion) {
       this.page = page;
-      this.current = { ...nextTarget };
-      this.from = { ...nextTarget };
-      this.target = { ...nextTarget };
-      this.elapsed = 0;
-      this.duration = 0;
-      return { state: { ...this.current }, moving: false };
+      this.top = { pos: nextTarget.top, vel: 0 };
+      this.bot = { pos: nextTarget.bot, vel: 0 };
+      this.feather = { pos: nextTarget.feather, vel: 0 };
+      this.lineMid = { pos: nextTarget.lineMid, vel: 0 };
+      this.lineHalf = { pos: nextTarget.lineHalf, vel: 0 };
+      this.ty = { pos: nextTarget.ty, vel: 0 };
+      return { state: { ...nextTarget }, moving: false };
     }
 
-    // Flow mode during continuous word-by-word drift: gentle exponential follow without restarting a timed curve.
-    if (mode === "flow" && isContinuousDrift) {
-      this.target = { ...nextTarget };
-      this.duration = 0;
-      const k = 1 - Math.exp(-safeDt / FLOW_DRIFT_TAU_MS);
-      this.current = lerpVisualState(this.current, nextTarget, k);
-      const moving = visualDistance(this.current, nextTarget) > 0.0004;
-      if (!moving) this.current = { ...nextTarget };
-      return { state: { ...this.current }, moving };
+    this.top = stepCriticallyDamped(this.top, nextTarget.top, safeDtSec, GENTLE_OMEGA);
+    this.bot = stepCriticallyDamped(this.bot, nextTarget.bot, safeDtSec, GENTLE_OMEGA);
+    this.feather = stepCriticallyDamped(this.feather, nextTarget.feather, safeDtSec, GENTLE_OMEGA);
+    this.lineMid = stepCriticallyDamped(this.lineMid, nextTarget.lineMid, safeDtSec, GENTLE_OMEGA * 1.25);
+    this.lineHalf = stepCriticallyDamped(this.lineHalf, nextTarget.lineHalf, safeDtSec, GENTLE_OMEGA);
+    this.ty = stepCriticallyDamped(this.ty, nextTarget.ty, safeDtSec, GENTLE_OMEGA);
+
+    const dist = Math.max(
+      Math.abs(this.top.pos - nextTarget.top),
+      Math.abs(this.bot.pos - nextTarget.bot),
+      Math.abs(this.lineMid.pos - nextTarget.lineMid),
+      Math.abs(this.ty.pos - nextTarget.ty) / 1000,
+    );
+    const speed = Math.max(
+      Math.abs(this.top.vel),
+      Math.abs(this.bot.vel),
+      Math.abs(this.ty.vel) / 1000,
+    );
+    const moving = dist > 0.0004 || speed > 0.001;
+    if (!moving) {
+      this.top = { pos: nextTarget.top, vel: 0 };
+      this.bot = { pos: nextTarget.bot, vel: 0 };
+      this.feather = { pos: nextTarget.feather, vel: 0 };
+      this.lineMid = { pos: nextTarget.lineMid, vel: 0 };
+      this.lineHalf = { pos: nextTarget.lineHalf, vel: 0 };
+      this.ty = { pos: nextTarget.ty, vel: 0 };
     }
 
-    // Timed ease-in-out slide (Glide = 520ms, Flow manual step = 1050ms).
-    if (!this.target || visualDistance(this.target, nextTarget) > 0.0004) {
-      this.from = { ...this.current };
-      this.target = { ...nextTarget };
-      this.elapsed = 0;
-      this.duration = mode === "flow" ? FLOW_STEP_DURATION_MS : GLIDE_DURATION_MS;
-    }
-
-    if (this.duration > 0 && this.from && this.target) {
-      this.elapsed += safeDt;
-      const q = clamp(this.elapsed / this.duration, 0, 1);
-      const e = easeInOutCubic(q);
-      this.current = lerpVisualState(this.from, this.target, e);
-      if (q >= 1) {
-        this.current = { ...this.target };
-        this.duration = 0;
-        return { state: { ...this.current }, moving: false };
-      }
-      return { state: { ...this.current }, moving: true };
-    }
-
-    return { state: { ...this.current }, moving: false };
+    return {
+      state: {
+        top: this.top.pos,
+        bot: this.bot.pos,
+        feather: this.feather.pos,
+        lineMid: this.lineMid.pos,
+        lineHalf: this.lineHalf.pos,
+        ty: this.ty.pos,
+      },
+      moving,
+    };
   }
-}
-
-function lerpVisualState(a: FocusVisualState, b: FocusVisualState, q: number): FocusVisualState {
-  return {
-    top: a.top + (b.top - a.top) * q,
-    bot: a.bot + (b.bot - a.bot) * q,
-    feather: a.feather + (b.feather - a.feather) * q,
-    lineMid: a.lineMid + (b.lineMid - a.lineMid) * q,
-    lineHalf: a.lineHalf + (b.lineHalf - a.lineHalf) * q,
-    ty: a.ty + (b.ty - a.ty) * q,
-  };
-}
-
-function visualDistance(a: FocusVisualState, b: FocusVisualState): number {
-  return Math.max(
-    Math.abs(a.top - b.top),
-    Math.abs(a.bot - b.bot),
-    Math.abs(a.lineMid - b.lineMid),
-    Math.abs(a.ty - b.ty) / 1000,
-  );
-}
-
-/**
- * Returns the reciter's normalized progress [0, 1] along `lineIndex` for continuous Flow drift.
- * Returns 0 if the word isn't on the line or the line has <= 1 word.
- */
-export function lineWordProgress(lay: Layout | null, lineIndex: number, wordKey: string | null): number {
-  if (!lay || !wordKey) return 0;
-  const line = lay.lines[lineIndex];
-  if (!line || line.words.length <= 1) return 0;
-  const idx = line.words.findIndex((w) => w.k === wordKey);
-  if (idx < 0) return 0;
-  return clamp(idx / (line.words.length - 1), 0, 1);
 }
 
 /** How many lines the focus view can show at once (odd, so one line stays centered). */
@@ -223,14 +227,14 @@ export interface FocusBand {
   curMid: number;
   /** Pitch between consecutive lines in page units. */
   pitch: number;
-  /** Top and bottom of the full-clarity band in page units (0..PH). */
+  /** Top and bottom of the full-clarity band in page units (may extend past 0..PH in continuous page flow). */
   top: number;
   bot: number;
   /** Feather width outside [top, bot] in page units. */
   feather: number;
   /** Half-height of the active line highlight in page units. */
   lineHalf: number;
-  /** Normalized UV coordinates (0..1) for the WebGL shader. */
+  /** Normalized UV coordinates for the WebGL shader (may extend past 0..1 in continuous page flow). */
   uvTop: number;
   uvBot: number;
   uvFeather: number;
@@ -282,14 +286,16 @@ export function findLineIndex(
 
 /**
  * Computes the focus window in page units and UVs.
- * Optionally accepts `flowAdvance` in [0, 1] to smoothly drift the band toward the next line during Flow mode.
+ * When `continuousPages` is true (default in Focus mode for non-opening pages), the window stays centered on
+ * the current line even at the top or bottom of a page, allowing the stacked previous/next page's lines to
+ * appear seamlessly above or below.
  */
 export function computeFocusBand(
   lay: Layout | null,
   rawLineIndex: number,
   visibleLines: number = 3,
   lookAhead = false,
-  flowAdvance = 0,
+  continuousPages = false,
 ): FocusBand {
   const opening = lay?.opening ?? false;
   const slot = opening ? (1110 - 470) / 8 : (1328 - 142) / 15;
@@ -325,6 +331,30 @@ export function computeFocusBand(
   };
   const pitch = n > 1 ? Math.max(slot * 0.75, Math.abs(lineMid(1) - lineMid(0))) : slot;
   const curMid = lineMid(i);
+  const feather = pitch * 0.78;
+  const lineHalf = pitch * 0.46;
+
+  // Continuous vertical page stack (PDF-style): keep the window centered on the active line so the
+  // previous page's ending or next page's opening is visible right across the page boundary.
+  if (continuousPages && !opening && !lookAhead) {
+    const halfSpan = (Math.max(1, want) * 0.5 - 0.06) * pitch;
+    const top = curMid - halfSpan;
+    const bot = curMid + halfSpan;
+    return {
+      lineIndex: i,
+      curMid,
+      pitch,
+      top,
+      bot,
+      feather,
+      lineHalf,
+      uvTop: top / PH,
+      uvBot: bot / PH,
+      uvFeather: feather / PH,
+      uvLineMid: curMid / PH,
+      uvLineHalf: lineHalf / PH,
+    };
+  }
 
   const count = Math.min(n, Math.max(1, want));
   const half = Math.floor(count / 2);
@@ -333,22 +363,8 @@ export function computeFocusBand(
 
   const topPad = topIdx === 0 ? 0.48 : 0.42;
   const botPad = botIdx === n - 1 ? 0.48 : 0.44;
-  let top = Math.max(0, lineMid(topIdx) - pitch * topPad);
-  let bot = Math.min(PH, lineMid(botIdx) + pitch * botPad);
-
-  // In Flow mode, smoothly drift the window toward the next line as the reciter progresses across the current line.
-  const drift = clamp(flowAdvance, 0, 1);
-  if (drift > 0 && i < n - 1 && botIdx < n - 1) {
-    const nextTopIdx = clamp(lookAhead ? i : i + 1 - half, 0, n - count);
-    const nextBotIdx = Math.min(n - 1, nextTopIdx + count - 1);
-    const nextTop = Math.max(0, lineMid(nextTopIdx) - pitch * (nextTopIdx === 0 ? 0.48 : 0.42));
-    const nextBot = Math.min(PH, lineMid(nextBotIdx) + pitch * (nextBotIdx === n - 1 ? 0.48 : 0.44));
-    top += (nextTop - top) * drift * 0.85;
-    bot += (nextBot - bot) * drift * 0.85;
-  }
-
-  const feather = pitch * 0.78;
-  const lineHalf = pitch * 0.46;
+  const top = Math.max(0, lineMid(topIdx) - pitch * topPad);
+  const bot = Math.min(PH, lineMid(botIdx) + pitch * botPad);
 
   return {
     lineIndex: i,
@@ -376,7 +392,7 @@ export interface FocusCameraInput {
   userZoom: number;
   /** Optional scale applied after fitting; below 1 leaves more breathing room around the page. */
   pageScale?: number;
-  /** Fit the clear reading band and text block, allowing the soft outside preview and page margins to crop. */
+  /** Fit the clear reading band and text block, cropping decorative frame borders and outer white space. */
   textOnly?: boolean;
   /** Current recited word (ignored for horizontal panning so zoom stays anchored to the page). */
   word?: Word | null;
@@ -399,8 +415,9 @@ export interface FocusCameraResult {
 
 /**
  * Computes camera zoom and position for focus mode.
- * Zoom is always anchored to the page center (never auto-panning to the spoken word), so the user can zoom
- * past the decorative margins while keeping the start of every line visible. Manual horizontal drags are preserved.
+ * With `textOnly` (default), fits the Quran text block width (77.6% of page width) so decorative borders
+ * and empty side margins are cropped cleanly to maximize readable text.
+ * Zoom is always anchored to the page center (never auto-panning to the spoken word).
  */
 export function computeFocusCamera(input: FocusCameraInput): FocusCameraResult {
   const { W, H, pw, ph, side, band } = input;
@@ -411,7 +428,7 @@ export function computeFocusCamera(input: FocusCameraInput): FocusCameraResult {
   const safeH = Math.max(120, H - 56);
   const bandSpan = band.bot - band.top;
   const heightFrac = input.textOnly
-    ? (bandSpan + band.pitch * 0.3) / PH
+    ? (bandSpan + band.pitch * 0.35) / PH
     : Math.max(band.pitch * 3.85, bandSpan + band.pitch * 0.6 + band.feather * 2) / PH;
   const zW = safeW / (pw * (input.textOnly ? 0.776 : 1));
   const zH = safeH / (ph * heightFrac);
@@ -422,7 +439,6 @@ export function computeFocusCamera(input: FocusCameraInput): FocusCameraResult {
   const visW = W / zoom;
   const maxPanX = Math.max(0, (pw - visW) / 2);
 
-  // Page-anchored zoom: stay centered on the page (plus any manual user drag), never chasing the spoken word.
   let tx = pageCenterX;
   if (maxPanX > 0.5 && input.manualPanX !== undefined) {
     tx = clamp(pageCenterX + input.manualPanX, pageCenterX - maxPanX, pageCenterX + maxPanX);

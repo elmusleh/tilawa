@@ -87,10 +87,14 @@ body.hero-mushaf .switch input:checked::before { background: var(--ribbon-active
 .hero-mushaf .stage::before { display: none; }
 .hero-mushaf .dock, .hero-mushaf .notes-wrap { position: relative; z-index: 4; }
 
-/* Worth a second look toggle: hides heading, list, summary, and summary pill even when new notes arrive. */
+/* Worth a second look toggle: hides heading, list, summary, and summary pill even when new notes arrive.
+   In fullscreen presentation mode, review notes are ALWAYS hidden so mistake cards never cover the Quran text. */
 body.mushaf-hide-notes #notes-wrap,
 body.mushaf-hide-notes #summary,
-body.mushaf-hide-notes .mushaf-summary-pill { display: none !important; }
+body.mushaf-hide-notes .mushaf-summary-pill,
+body.hero-mushaf.mushaf-present #notes-wrap,
+body.hero-mushaf.mushaf-present #summary,
+body.hero-mushaf.mushaf-present .mushaf-summary-pill { display: none !important; }
 
 /* Recitation is controlled from the centre ribbon button; hide redundant idle/listening/stopped dock rows. */
 body.hero-mushaf .dock #view-idle,
@@ -158,22 +162,60 @@ body.hero-mushaf:is([data-view="loading"], [data-view="load-error"], [data-view=
 }
 .mushaf-summary-pill[hidden] { display: none; }
 
-/* Arabic location pill (surah · page · juz) right above the ribbon */
+/* Accidental-jump "Go back" pill */
+.mushaf-jump-banner {
+  display: inline-flex; align-items: center; gap: 8px;
+  max-width: min(94vw, 560px); padding: 5px 8px 5px 14px; border-radius: 999px;
+  background: var(--ribbon-surface); color: var(--ribbon-text);
+  border: 1px solid var(--mushaf-accent, #f59e0b);
+  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  box-shadow: var(--ribbon-shadow); font-size: 12.5px; font-weight: 600;
+}
+.mushaf-jump-banner[hidden] { display: none; }
+.mushaf-jump-text { line-height: 1.3; }
+.mushaf-jump-action {
+  border: 0; border-radius: 999px; padding: 4px 12px; cursor: pointer;
+  background: var(--mushaf-accent, #f59e0b); color: var(--mushaf-accent-ink, #0a0b0e);
+  font-size: 12px; font-weight: 700; white-space: nowrap;
+}
+.mushaf-jump-dismiss {
+  border: 0; background: transparent; color: var(--ribbon-muted); cursor: pointer;
+  width: 24px; height: 24px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+}
+.mushaf-jump-dismiss:hover { background: var(--ribbon-hover); color: var(--ribbon-text); }
+.mushaf-jump-dismiss svg { width: 14px; height: 14px; }
+
+/* Localized location pill (Surah · Page <BIG NUM> · Juz <BIG NUM>) right above the ribbon */
 .mushaf-location {
-  display: inline-flex; align-items: center; justify-content: center; gap: 10px;
-  max-width: calc(100vw - 24px); padding: 3px 16px; border-radius: 999px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 12px;
+  max-width: calc(100vw - 20px); padding: 5px 18px; border-radius: 999px;
   background: var(--ribbon-bg); color: var(--ribbon-text);
   border: 1px solid var(--ribbon-border);
   backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
-  font: 600 clamp(14px, 1.8vw, 18px)/1.35 "DigitalKhatt V2", serif;
-  direction: rtl; white-space: nowrap;
+  font-family: "IBM Plex Sans", system-ui, -apple-system, sans-serif;
+  white-space: nowrap;
 }
 .mushaf-location[hidden] { display: none; }
-.mushaf-location-dot { opacity: 0.45; }
-.mushaf-location-page { transition: color 0.18s, text-shadow 0.18s; }
-.mushaf-location-page[data-changing="true"] {
-  color: #22c55e; text-shadow: 0 0 12px rgb(34 197 94 / 0.55);
+.mushaf-loc-surah { font-size: clamp(14px, 1.7vw, 17px); font-weight: 700; letter-spacing: -0.01em; }
+html[lang="ar"] .mushaf-loc-surah { font-family: "IBM Plex Sans Arabic", "DigitalKhatt V2", sans-serif; }
+.mushaf-loc-metric { display: inline-flex; align-items: baseline; gap: 5px; }
+.mushaf-loc-label { font-size: 11.5px; font-weight: 600; color: var(--ribbon-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+html[lang="ar"] .mushaf-loc-label { text-transform: none; letter-spacing: 0; font-size: 12px; }
+.mushaf-loc-num {
+  font-size: clamp(17px, 2.2vw, 22px); font-weight: 800; line-height: 1;
+  font-variant-numeric: tabular-nums; color: var(--ribbon-text);
+  transition: color 0.18s, text-shadow 0.18s;
 }
+.mushaf-loc-num[data-changing="step"] { color: #22c55e; text-shadow: 0 0 12px rgb(34 197 94 / 0.55); }
+.mushaf-loc-num[data-changing="jump"] { color: #f59e0b; text-shadow: 0 0 14px rgb(245 158 11 / 0.65); }
+.mushaf-loc-delta {
+  font-size: 12px; font-weight: 800; font-variant-numeric: tabular-nums;
+  padding: 1px 6px; border-radius: 999px;
+  background: rgb(34 197 94 / 0.2); color: #22c55e;
+}
+.mushaf-loc-delta[data-big="true"] { background: rgb(245 158 11 / 0.24); color: #f59e0b; }
+.mushaf-loc-delta[hidden] { display: none; }
+.mushaf-location-dot { opacity: 0.35; }
 
 /* Unified floating ribbon */
 .mushaf-controls {
@@ -348,6 +390,7 @@ html[dir="rtl"] .mushaf-toggle input:checked + .mushaf-toggle-track::after { tra
   display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px;
   padding: 3px; border-radius: 11px; background: var(--ribbon-hover);
 }
+.mushaf-seg-bar.mushaf-seg-two { grid-template-columns: repeat(2, 1fr); }
 .mushaf-seg-bar button {
   border: 0; background: transparent; color: var(--ribbon-text);
   height: 30px; border-radius: 8px; font-size: 12px; font-weight: 600;
@@ -378,28 +421,24 @@ html[dir="rtl"] .mushaf-toggle input:checked + .mushaf-toggle-track::after { tra
   background: var(--ribbon-text); opacity: 0.72;
 }
 .mushaf-motion-track span:nth-child(even) { width: 82%; margin-inline-start: auto; }
-.mushaf-motion-preview[data-motion-preview="jump"] .mushaf-motion-track {
-  animation: mushaf-prev-jump 2.4s steps(1, end) infinite;
+.mushaf-motion-preview[data-motion-preview="gentle"] .mushaf-motion-track {
+  animation: mushaf-prev-gentle 3.4s ease-in-out infinite;
 }
-.mushaf-motion-preview[data-motion-preview="glide"] .mushaf-motion-track {
-  animation: mushaf-prev-glide 2.6s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+.mushaf-motion-preview[data-motion-preview="still"] .mushaf-motion-track {
+  transform: translateY(-2px);
 }
-.mushaf-motion-preview[data-motion-preview="flow"] .mushaf-motion-track {
-  animation: mushaf-prev-flow 3.2s linear infinite;
+.mushaf-motion-preview[data-motion-preview="still"] .mushaf-motion-window {
+  animation: mushaf-prev-still-hl 2.8s steps(1, end) infinite;
 }
-@keyframes mushaf-prev-jump {
-  0% { transform: translateY(4px); }
-  50% { transform: translateY(-10px); }
-  100% { transform: translateY(4px); }
+@keyframes mushaf-prev-gentle {
+  0%, 15% { transform: translateY(5px); }
+  50%, 65% { transform: translateY(-11px); }
+  100% { transform: translateY(5px); }
 }
-@keyframes mushaf-prev-glide {
-  0%, 28% { transform: translateY(4px); }
-  50%, 78% { transform: translateY(-10px); }
-  100% { transform: translateY(4px); }
-}
-@keyframes mushaf-prev-flow {
-  0% { transform: translateY(6px); }
-  100% { transform: translateY(-18px); }
+@keyframes mushaf-prev-still-hl {
+  0% { top: 30%; }
+  50% { top: 58%; }
+  100% { top: 30%; }
 }
 
 /* Night palette panel */

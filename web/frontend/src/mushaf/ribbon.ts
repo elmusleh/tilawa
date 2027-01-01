@@ -56,6 +56,15 @@ export interface RibbonRecitationState {
   summary?: string;
 }
 
+export interface RibbonJumpBanner {
+  kind: "jumped" | "blocked";
+  fromSurah: string;
+  fromPage: number;
+  toSurah: string;
+  toPage: number;
+  actionLabel: string;
+}
+
 export interface RibbonSyncState {
   viewMode: ViewMode;
   focusLines: VisibleLines;
@@ -68,6 +77,8 @@ export interface RibbonSyncState {
   wakeSupported: boolean;
   wakeState: WakeLockState;
   worthVisible: boolean;
+  cropBorders: boolean;
+  stayNearPage: boolean;
   themeMode: ThemeMode;
   resolvedTheme: ResolvedTheme;
   nightPalette: NightPalette;
@@ -82,10 +93,14 @@ export interface RibbonCallbacks {
   onMotion(mode: FocusMotionMode): void;
   onKeepAwake(on: boolean): void;
   onWorthVisible(on: boolean): void;
+  onCropBorders(on: boolean): void;
+  onStayNearPage(on: boolean): void;
   onThemeMode(mode: ThemeMode): void;
   onNightPalette(next: NightPalette): void;
   onPresent(on: boolean): void;
   onReciteToggle(): void;
+  onJumpAction(): void;
+  onJumpDismiss(): void;
 }
 
 const arabicDigits = (n: number) => String(n).replace(/\d/g, (d) => "٠١٢٣٤٥٦٧٨٩"[Number(d)]);
@@ -99,9 +114,13 @@ export class ReadingRibbon {
   readonly settings: HTMLDivElement;
 
   private readonly locationSurah: HTMLElement;
-  private readonly locationPage: HTMLElement;
-  private readonly locationJuz: HTMLElement;
+  private readonly locationPageNum: HTMLElement;
+  private readonly locationPageDelta: HTMLElement;
+  private readonly locationJuzNum: HTMLElement;
   private readonly summaryPill: HTMLDivElement;
+  private readonly jumpBanner: HTMLDivElement;
+  private readonly jumpText: HTMLElement;
+  private readonly jumpActionBtn: HTMLButtonElement;
 
   private readonly btnFocus: HTMLButtonElement;
   private readonly focusCountEl: HTMLElement;
@@ -121,6 +140,8 @@ export class ReadingRibbon {
   private readonly swAwake: HTMLInputElement;
   private readonly awakeDesc: HTMLElement;
   private readonly swWorth: HTMLInputElement;
+  private readonly swCrop: HTMLInputElement;
+  private readonly swStayNear: HTMLInputElement;
   private readonly motionBtns: Map<FocusMotionMode, HTMLButtonElement>;
   private readonly motionPreview: HTMLDivElement;
   private readonly motionDesc: HTMLElement;
@@ -150,16 +171,44 @@ export class ReadingRibbon {
     this.summaryPill.className = "mushaf-summary-pill";
     this.summaryPill.hidden = true;
 
-    // Location bar: surah · page · juz, right above the center of the bottom ribbon.
+    // Jump banner (shown when recitation jumps > 2 pages, offering one-tap "Go back").
+    this.jumpBanner = document.createElement("div");
+    this.jumpBanner.className = "mushaf-jump-banner";
+    this.jumpBanner.setAttribute("role", "status");
+    this.jumpBanner.hidden = true;
+    this.jumpBanner.innerHTML = `
+      <span class="mushaf-jump-text" data-jump-text></span>
+      <button type="button" class="mushaf-jump-action" data-jump-action></button>
+      <button type="button" class="mushaf-jump-dismiss" data-jump-dismiss aria-label="${t("Dismiss", "إغلاق")}">${ICON_CLOSE}</button>
+    `;
+    this.jumpText = this.jumpBanner.querySelector<HTMLElement>("[data-jump-text]")!;
+    this.jumpActionBtn = this.jumpBanner.querySelector<HTMLButtonElement>("[data-jump-action]")!;
+
+    // Localized location bar: Surah · Page <BIG NUM> [±delta] · Juz <BIG NUM>
     this.location = document.createElement("div");
     this.location.className = "mushaf-location";
+    this.location.dir = AR ? "rtl" : "ltr";
     this.location.setAttribute("role", "status");
     this.location.setAttribute("aria-live", "polite");
     this.location.setAttribute("aria-atomic", "true");
-    this.location.innerHTML = `<span data-location-surah></span><span class="mushaf-location-dot" aria-hidden="true">·</span><span class="mushaf-location-page" data-location-page></span><span class="mushaf-location-dot" aria-hidden="true">·</span><span data-location-juz></span>`;
+    this.location.innerHTML = `
+      <span class="mushaf-loc-surah" data-location-surah></span>
+      <span class="mushaf-location-dot" aria-hidden="true">·</span>
+      <span class="mushaf-loc-metric">
+        <span class="mushaf-loc-label">${t("Page", "الصفحة")}</span>
+        <strong class="mushaf-loc-num" data-location-page-num></strong>
+        <span class="mushaf-loc-delta" data-location-delta hidden></span>
+      </span>
+      <span class="mushaf-location-dot" aria-hidden="true">·</span>
+      <span class="mushaf-loc-metric">
+        <span class="mushaf-loc-label">${t("Juz", "الجزء")}</span>
+        <strong class="mushaf-loc-num" data-location-juz-num></strong>
+      </span>
+    `;
     this.locationSurah = this.location.querySelector<HTMLElement>("[data-location-surah]")!;
-    this.locationPage = this.location.querySelector<HTMLElement>("[data-location-page]")!;
-    this.locationJuz = this.location.querySelector<HTMLElement>("[data-location-juz]")!;
+    this.locationPageNum = this.location.querySelector<HTMLElement>("[data-location-page-num]")!;
+    this.locationPageDelta = this.location.querySelector<HTMLElement>("[data-location-delta]")!;
+    this.locationJuzNum = this.location.querySelector<HTMLElement>("[data-location-juz-num]")!;
 
     // Settings popover.
     this.settings = document.createElement("div");
@@ -188,7 +237,7 @@ export class ReadingRibbon {
         <div class="mushaf-settings-row">
           <div class="mushaf-settings-label">
             <span>${t("Worth a second look", "تنبيهات المراجعة")}</span>
-            <small>${t("Show recitation review notes & summary", "إظهار ملاحظات المراجعة والملخص")}</small>
+            <small>${t("Always hidden in fullscreen", "مخفية تلقائيًا في ملء الشاشة")}</small>
           </div>
           <label class="mushaf-toggle">
             <input type="checkbox" data-sw-worth />
@@ -196,14 +245,35 @@ export class ReadingRibbon {
           </label>
         </div>
 
+        <div class="mushaf-settings-row">
+          <div class="mushaf-settings-label">
+            <span>${t("Fit text (hide borders)", "ملء النص (إخفاء الإطار)")}</span>
+            <small>${t("Crop outer frame & margins for larger text", "قص الإطار والهوامش لتكبير النص")}</small>
+          </div>
+          <label class="mushaf-toggle">
+            <input type="checkbox" data-sw-crop />
+            <span class="mushaf-toggle-track"></span>
+          </label>
+        </div>
+
+        <div class="mushaf-settings-row">
+          <div class="mushaf-settings-label">
+            <span>${t("Stay near current page", "البقاء قرب الصفحة الحالية")}</span>
+            <small>${t("Ignore sudden jumps to distant chapters", "تجاهل القفزات المفاجئة لسور بعيدة")}</small>
+          </div>
+          <label class="mushaf-toggle">
+            <input type="checkbox" data-sw-stay-near />
+            <span class="mushaf-toggle-track"></span>
+          </label>
+        </div>
+
         <div class="mushaf-settings-block">
           <span class="mushaf-settings-sub">${t("Line movement", "حركة الانتقال بين الأسطر")}</span>
-          <div class="mushaf-seg-bar" role="group" aria-label="${t("Movement style", "أسلوب الحركة")}">
-            <button type="button" data-motion-opt="jump">${t("Jump", "فوري")}</button>
-            <button type="button" data-motion-opt="glide">${t("Glide", "انسيابي")}</button>
-            <button type="button" data-motion-opt="flow">${t("Flow", "تدفّق")}</button>
+          <div class="mushaf-seg-bar mushaf-seg-two" role="group" aria-label="${t("Movement style", "أسلوب الحركة")}">
+            <button type="button" data-motion-opt="gentle">${t("Gentle scroll", "تمرير ناعم")}</button>
+            <button type="button" data-motion-opt="still">${t("Still (no scroll)", "ثابت بلا تمرير")}</button>
           </div>
-          <div class="mushaf-motion-preview" data-motion-preview="glide" aria-hidden="true">
+          <div class="mushaf-motion-preview" data-motion-preview="gentle" aria-hidden="true">
             <div class="mushaf-motion-track">
               <span></span><span></span><span></span><span></span><span></span>
             </div>
@@ -313,7 +383,7 @@ export class ReadingRibbon {
       </div>
     `;
 
-    this.cluster.append(this.summaryPill, this.location, this.settings, this.controls);
+    this.cluster.append(this.summaryPill, this.jumpBanner, this.location, this.settings, this.controls);
     stage.append(this.cluster);
 
     this.btnFocus = this.controls.querySelector<HTMLButtonElement>('[data-mode="focus"]')!;
@@ -334,6 +404,8 @@ export class ReadingRibbon {
     this.swAwake = this.settings.querySelector<HTMLInputElement>("[data-sw-awake]")!;
     this.awakeDesc = this.settings.querySelector<HTMLElement>("[data-awake-desc]")!;
     this.swWorth = this.settings.querySelector<HTMLInputElement>("[data-sw-worth]")!;
+    this.swCrop = this.settings.querySelector<HTMLInputElement>("[data-sw-crop]")!;
+    this.swStayNear = this.settings.querySelector<HTMLInputElement>("[data-sw-stay-near]")!;
     this.motionPreview = this.settings.querySelector<HTMLDivElement>("[data-motion-preview]")!;
     this.motionDesc = this.settings.querySelector<HTMLElement>("[data-motion-desc]")!;
     this.nightSection = this.settings.querySelector<HTMLDivElement>("[data-night-section]")!;
@@ -419,6 +491,15 @@ export class ReadingRibbon {
 
     this.swAwake.addEventListener("change", () => this.cb.onKeepAwake(this.swAwake.checked));
     this.swWorth.addEventListener("change", () => this.cb.onWorthVisible(this.swWorth.checked));
+    this.swCrop.addEventListener("change", () => this.cb.onCropBorders(this.swCrop.checked));
+    this.swStayNear.addEventListener("change", () => this.cb.onStayNearPage(this.swStayNear.checked));
+
+    this.jumpBanner.addEventListener("click", (e) => {
+      const btn = (e.target as HTMLElement).closest("button");
+      if (!btn) return;
+      if (btn.hasAttribute("data-jump-action")) this.cb.onJumpAction();
+      else if (btn.hasAttribute("data-jump-dismiss")) this.cb.onJumpDismiss();
+    });
 
     const emitColors = () => {
       if (this.lastState?.resolvedTheme !== "night") this.cb.onThemeMode("night");
@@ -514,8 +595,10 @@ export class ReadingRibbon {
       this.awakeDesc.textContent = t("Allow screen to sleep normally", "السماح بسكون الشاشة");
     }
 
-    // Settings: worth a second look
+    // Settings: reading toggles
     this.swWorth.checked = s.worthVisible;
+    this.swCrop.checked = s.cropBorders;
+    this.swStayNear.checked = s.stayNearPage;
     this.syncSummaryPill();
 
     // Settings: movement style
@@ -524,11 +607,9 @@ export class ReadingRibbon {
     }
     this.motionPreview.dataset.motionPreview = s.focusMotion;
     this.motionDesc.textContent =
-      s.focusMotion === "jump"
-        ? t("Snaps immediately to the next line with no animation.", "ينتقل فورًا إلى السطر التالي دون حركة.")
-        : s.focusMotion === "flow"
-          ? t("Drifts continuously as you recite across each line.", "يتدفّق ببطء باستمرار أثناء قراءتك للسطر.")
-          : t("Glides smoothly into the next line when you reach it.", "ينزلق بسلاسة نحو السطر التالي عند الوصول إليه.");
+      s.focusMotion === "still"
+        ? t("Zero scrolling motion — the page stays still while only the highlight moves.", "بلا حركة تمرير — تبقى الصفحة ثابتة ويتحرك التظليل فقط.")
+        : t("Slow, bounce-free teleprompter glide between lines and pages.", "تمرير ناعم ومستمر دون اهتزاز بين الأسطر والصفحات.");
 
     // Settings: theme & night palette
     for (const [m, btn] of this.themeBtns) {
@@ -606,29 +687,50 @@ export class ReadingRibbon {
     if (show) this.summaryPill.textContent = this.recitationState.summary ?? "";
   }
 
-  syncLocation(surahNameAr: string, page: number, juz: number) {
-    const pageText = arabicDigits(page);
-    const juzText = arabicDigits(juz);
-    const surahText = `سورة ${surahNameAr}`;
-    const pageLabel = `الصفحة ${pageText}`;
-    const juzLabel = `الجزء ${juzText}`;
+  setJumpBanner(banner: RibbonJumpBanner | null) {
+    if (!banner) {
+      this.jumpBanner.hidden = true;
+      return;
+    }
+    this.jumpBanner.hidden = false;
+    this.jumpBanner.dataset.kind = banner.kind;
+    const fromP = AR ? arabicDigits(banner.fromPage) : String(banner.fromPage);
+    const toP = AR ? arabicDigits(banner.toPage) : String(banner.toPage);
+    this.jumpText.textContent =
+      banner.kind === "blocked"
+        ? t(`Stayed on p. ${fromP} (blocked jump to ${banner.toSurah} p. ${toP})`, `بقيت في ص ${fromP} (تم منع القفز إلى ${banner.toSurah} ص ${toP})`)
+        : t(`Jumped from ${banner.fromSurah} p. ${fromP} → ${banner.toSurah} p. ${toP}`, `انتقل من ${banner.fromSurah} ص ${fromP} ← ${banner.toSurah} ص ${toP}`);
+    this.jumpActionBtn.textContent = banner.actionLabel;
+  }
+
+  syncLocation(surahName: string, page: number, juz: number) {
+    const pageText = AR ? arabicDigits(page) : String(page);
+    const juzText = AR ? arabicDigits(juz) : String(juz);
+    const surahText = AR ? `سورة ${surahName}` : surahName;
 
     if (this.locationSurah.textContent !== surahText) this.locationSurah.textContent = surahText;
-    if (this.locationPage.textContent !== pageLabel) this.locationPage.textContent = pageLabel;
-    if (this.locationJuz.textContent !== juzLabel) this.locationJuz.textContent = juzLabel;
+    if (this.locationPageNum.textContent !== pageText) this.locationPageNum.textContent = pageText;
+    if (this.locationJuzNum.textContent !== juzText) this.locationJuzNum.textContent = juzText;
 
     const ariaLabel = t(
-      `${surahNameAr}, page ${page}, juz ${juz}`,
-      `سورة ${surahNameAr}، الصفحة ${pageText}، الجزء ${juzText}`,
+      `${surahName}, page ${page}, juz ${juz}`,
+      `سورة ${surahName}، الصفحة ${pageText}، الجزء ${juzText}`,
     );
     if (this.location.getAttribute("aria-label") !== ariaLabel) this.location.setAttribute("aria-label", ariaLabel);
 
     if (this.lastLocationPage !== null && this.lastLocationPage !== page) {
-      this.locationPage.dataset.changing = "true";
+      const diff = page - this.lastLocationPage;
+      const sign = diff > 0 ? "+" : "−";
+      const absStr = AR ? arabicDigits(Math.abs(diff)) : String(Math.abs(diff));
+      this.locationPageDelta.textContent = `${sign}${absStr}`;
+      this.locationPageDelta.dataset.big = String(Math.abs(diff) > 2);
+      this.locationPageDelta.hidden = false;
+      this.locationPageNum.dataset.changing = Math.abs(diff) > 2 ? "jump" : "step";
       clearTimeout(this.locationTimer);
       this.locationTimer = window.setTimeout(() => {
-        delete this.locationPage.dataset.changing;
-      }, 1500);
+        delete this.locationPageNum.dataset.changing;
+        this.locationPageDelta.hidden = true;
+      }, 3500);
     }
     this.lastLocationPage = page;
   }

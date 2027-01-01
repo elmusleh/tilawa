@@ -14,11 +14,11 @@ const {
   focusVisibleLines,
   findLineIndex,
   hasUpcomingSurah,
-  lineWordProgress,
   MAX_ZOOM,
   MIN_ZOOM,
   normalizeFocusMotionMode,
   normalizeVisibleLines,
+  pageStackStepUv,
   stepVisibleLines,
   stepFocusMotionMode,
   stepZoomLevel,
@@ -54,63 +54,60 @@ function makeLayout(page: number, opening = false): Layout {
 }
 
 describe("3-line focus band", () => {
-  test("offers distinct jump, glide, and flow movement styles and honors reduced-motion preferences", () => {
-    expect(FOCUS_MOTION_MODES).toEqual(["jump", "glide", "flow"]);
-    expect(stepFocusMotionMode("jump")).toBe("glide");
-    expect(stepFocusMotionMode("glide")).toBe("flow");
-    expect(stepFocusMotionMode("flow")).toBe("jump");
-    expect(normalizeFocusMotionMode("quick")).toBe("jump");
-    expect(normalizeFocusMotionMode("gentle")).toBe("glide");
-    expect(normalizeFocusMotionMode("scroll")).toBe("flow");
+  test("offers motion-safe gentle scroll and still modes, migrates legacy values, and supports seamless page shifts", () => {
+    expect(FOCUS_MOTION_MODES).toEqual(["gentle", "still"]);
+    expect(stepFocusMotionMode("gentle")).toBe("still");
+    expect(stepFocusMotionMode("still")).toBe("gentle");
+    expect(normalizeFocusMotionMode("quick")).toBe("still");
+    expect(normalizeFocusMotionMode("jump")).toBe("still");
+    expect(normalizeFocusMotionMode("glide")).toBe("gentle");
+    expect(normalizeFocusMotionMode("flow")).toBe("gentle");
 
     const start = { top: 0.1, bot: 0.3, feather: 0.04, lineMid: 0.2, lineHalf: 0.025, ty: 100 };
     const next = { top: 0.2, bot: 0.4, feather: 0.04, lineMid: 0.3, lineHalf: 0.025, ty: 0 };
 
-    // Jump: snaps immediately on line change.
-    const jumpCtrl = new FocusMotionController();
-    jumpCtrl.step(10, start, 16, "jump", false);
-    const jumpRes = jumpCtrl.step(10, next, 16, "jump", false);
-    expect(jumpRes.moving).toBe(false);
-    expect(jumpRes.state.ty).toBe(0);
-    expect(jumpRes.state.lineMid).toBe(0.3);
+    // Still: zero scrolling motion, settles immediately.
+    const stillCtrl = new FocusMotionController();
+    stillCtrl.step(10, start, 16, "still", false);
+    const stillRes = stillCtrl.step(10, next, 16, "still", false);
+    expect(stillRes.moving).toBe(false);
+    expect(stillRes.state.ty).toBe(0);
 
-    // Glide: smoothly slides with cubic ease-in-out over 520ms (halfway at 260ms, settled at 520ms).
-    const glideCtrl = new FocusMotionController();
-    glideCtrl.step(10, start, 16, "glide", false);
-    const glideMid = glideCtrl.step(10, next, 260, "glide", false);
-    expect(glideMid.moving).toBe(true);
-    expect(glideMid.state.ty).toBeCloseTo(50, 1);
-    const glideEnd = glideCtrl.step(10, next, 260, "glide", false);
-    expect(glideEnd.moving).toBe(false);
-    expect(glideEnd.state.ty).toBe(0);
+    // Gentle: critically-damped smooth glide with zero overshoot.
+    const gentleCtrl = new FocusMotionController();
+    gentleCtrl.step(10, start, 16, "gentle", false);
+    let prevY = 100;
+    for (let step = 0; step < 40; step++) {
+      const r = gentleCtrl.step(10, next, 32, "gentle", false);
+      expect(r.state.ty).toBeLessThanOrEqual(prevY + 1e-6);
+      expect(r.state.ty).toBeGreaterThanOrEqual(-1e-6); // zero overshoot!
+      prevY = r.state.ty;
+    }
+    expect(prevY).toBeLessThan(5);
 
-    // Flow: slower 1050ms slide on manual steps, and continuous gentle drift during recitation.
-    const flowCtrl = new FocusMotionController();
-    flowCtrl.step(10, start, 16, "flow", false);
-    const flowAt260 = flowCtrl.step(10, next, 260, "flow", false);
-    expect(flowAt260.moving).toBe(true);
-    expect(flowAt260.state.ty).toBeGreaterThan(glideMid.state.ty); // noticeably slower than Glide
+    // Seamless page boundary shift preserves position cleanly across pages.
+    const shiftCtrl = new FocusMotionController();
+    shiftCtrl.step(10, { ...start, top: 0.8, bot: 1.0, lineMid: 0.9, ty: -200 }, 16, "gentle", false);
+    const stepUv = pageStackStepUv(true);
+    shiftCtrl.shiftPage(11, -stepUv, stepUv * 500);
+    const afterShift = shiftCtrl.step(11, { ...start, top: 0.05, bot: 0.25, lineMid: 0.15, ty: 200 }, 16, "gentle", false);
+    expect(afterShift.moving).toBe(true);
+    expect(afterShift.state.lineMid).toBeLessThan(0.2);
 
-    // Reduced motion always snaps immediately even in Glide/Flow.
+    // Reduced motion always settles immediately.
     const reducedCtrl = new FocusMotionController();
-    reducedCtrl.step(10, start, 16, "glide", true);
-    const reducedRes = reducedCtrl.step(10, next, 16, "glide", true);
+    reducedCtrl.step(10, start, 16, "gentle", true);
+    const reducedRes = reducedCtrl.step(10, next, 16, "gentle", true);
     expect(reducedRes.moving).toBe(false);
     expect(reducedRes.state.ty).toBe(0);
   });
 
-  test("lineWordProgress and flowAdvance smoothly drift the focus band toward the next line", () => {
+  test("continuous page mode keeps the band centered on edge lines so adjacent pages peek into view", () => {
     const lay = makeLayout(10);
-    expect(lineWordProgress(lay, 5, "2:6:0")).toBe(0);
-    expect(lineWordProgress(lay, 5, "2:6:1")).toBeCloseTo(0.5, 4);
-    expect(lineWordProgress(lay, 5, "2:6:2")).toBe(1);
-
-    const baseBand = computeFocusBand(lay, 5, 3, false, 0);
-    const driftedBand = computeFocusBand(lay, 5, 3, false, 1);
-    const nextLineBand = computeFocusBand(lay, 6, 3, false, 0);
-    expect(driftedBand.top).toBeGreaterThan(baseBand.top);
-    expect(driftedBand.top).toBeLessThan(nextLineBand.top);
-    expect(driftedBand.bot).toBeGreaterThan(baseBand.bot);
+    const lastLine = computeFocusBand(lay, 14, 5, false, true);
+    expect(lastLine.uvBot).toBeGreaterThan(1); // reveals lines of page 11 below!
+    const firstLine = computeFocusBand(lay, 0, 5, false, true);
+    expect(firstLine.uvTop).toBeLessThan(0.05); // reveals lines of page 9 above!
   });
 
   test("frames strictly 1 line before, the current line, and 1 line after on a 15-line page", () => {
@@ -308,7 +305,7 @@ describe("focus camera and user zoom", () => {
     expect(textOnly.tx).toBeCloseTo(shared.pw / 2, 4);
     expect((shared.W - 24) / textOnly.zoom).toBeLessThan(shared.pw);
     expect(textOnly.ty).toBeCloseTo(fullPage.ty, 4);
-    const heightFitZoom = (shared.H - 56) / (shared.ph * (band.bot - band.top + band.pitch * 0.3) / PH);
+    const heightFitZoom = (shared.H - 56) / (shared.ph * (band.bot - band.top + band.pitch * 0.35) / PH);
     // Add a small epsilon to account for floating-point precision issues
     expect(textOnly.zoom).toBeLessThanOrEqual(heightFitZoom + 1e-7);
   });
