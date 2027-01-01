@@ -2,7 +2,7 @@ import type { AlignmentOp } from "./align.js";
 import { PosteriorFrames } from "./ctc.js";
 import { CONSONANTS, MID_WORD_START, UNIT, alignSubstring, collapseHeld, fitBounds, growingFit, insertionCost, isHeld } from "./fuzzy.js";
 import { EVENT_SCHEMA_VERSION } from "./events.js";
-import type { EngineEvent, PositionCandidate, PositionEvent, TraceCandidate, TrackerState, TrackerTrace, WordRef } from "./events.js";
+import type { EngineEvent, PositionCandidate, PositionEvent, TraceCandidate, TrackerState, TrackerTrace, WordRef, WordSupport } from "./events.js";
 import { EvidenceError } from "./evidence.js";
 import { minGapFrames } from "./gap-decode.js";
 import type { DecodedPhoneme, PhonemeEvidence } from "./evidence.js";
@@ -15,7 +15,6 @@ import { continuationDecision, longestSpanAt, spanId, slotSpans } from "./slot-s
 import type { SlotSpan } from "./slot-spans.js";
 import { Hypotheses } from "./hypotheses.js";
 import type { HypothesisOptions } from "./hypotheses.js";
-import { splitBoundaries } from "./multihead.js";
 
 export interface TrackerOptions {
   mode?: "free" | "memorization";
@@ -71,16 +70,11 @@ export interface TrackerOptions {
    */
   acquireMs?: number;
   /**
-   * Tilawa-v2: retain the top-K competing hypotheses across ambiguous (mutashabihat) phrases and resolve one early
+   * Retain the top-K competing hypotheses across ambiguous (mutashabihat) phrases and resolve one early
    * once the continuation picks it (see {@link Hypotheses}). Ambiguous events then list them in `hypotheses`.
-   * Default on with a `ref-v3` index, off otherwise; `false` turns it off.
+   * Default on when `index.capabilities?.competingHypotheses` is true; `false` turns it off.
    */
   hypotheses?: boolean | HypothesisOptions;
-  /**
-   * Tilawa-v2: ranking cost, in `UNIT`s, for each heard `|` word boundary a candidate's alignment puts inside a word.
-   * Used only when the evidence carries boundaries. Default `UNIT / 4`.
-   */
-  boundaryCost?: number;
   /**
    * The tracker's refinements of rc.1's rules ({@link TrackerRefinements}): declared-start and tracker-lock rules are
    * on unless set `false`.
@@ -401,9 +395,12 @@ export interface IssueDropFit {
  * The same weighted word costs as local tracking (`subCost`, `insertionCost`, `deletionCost`).
  */
 export function anchorFitCost(reference: string, heard: string): number | null {
+  return anchorFit(reference, heard)?.cost ?? null;
+}
+
+function anchorFit(reference: string, heard: string) {
   if (!reference || !heard) return null;
-  const fit = alignSubstring(reference, 0, reference.length, heard, (offset) => offset === 0, { strictStart: true });
-  return fit ? fit.cost : null;
+  return alignSubstring(reference, 0, reference.length, heard, (offset) => offset === 0, { strictStart: true });
 }
 
 /**
@@ -561,13 +558,8 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
   let observedConf: number[] = [];
   const observedFrames: { start: number; end: number }[] = [];
   const tokenIds = new Map([...index.tokens].map((t, i) => [t, i + 1]));
-  /** `ref-v3`: `|` is timing. It is split out of the phonemes and merged into blank in posterior rows. */
-  const boundaryToken = index.boundary;
-  const boundaryId = boundaryToken ? tokenIds.get(boundaryToken) : undefined;
-  const boundaryCost = options.boundaryCost ?? UNIT / 4;
-  /** Frames where a `|` run started, ascending; the latest few hundred. */
-  let boundaryFrames: number[] = [];
-  const hyps = options.hypotheses === false || (!options.hypotheses && !boundaryToken)
+  const supportsHyps = Boolean(index.capabilities?.competingHypotheses);
+  const hyps = options.hypotheses === false || (!options.hypotheses && !supportsHyps)
     ? null
     : new Hypotheses(typeof options.hypotheses === "object" ? options.hypotheses : {});
   /** Only the first acquisition reranks with posteriors; dropped at lock, so later global searches are decoded-only. */
@@ -576,6 +568,9 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
   let withPosteriors = false;
   let frameMs: number | null = null;
   let lastFrame = 0;
+  let audioFrame: number | undefined;
+  let speechFrame = 0;
+  let previousPhoneEnd = -1;
   let last: PositionEvent | null = null;
   /** Set once locked: from then on the tracker follows the reciter locally, phoneme by phoneme. */
   let local: LocalSearch | null = null;
@@ -832,6 +827,24 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
   const firstWord = (m: Match) => index.wordAt(m.offset);
   const lastWord = (m: Match) => index.wordAt(m.offset + Math.max(0, m.length - 1));
 
+  const supportFromPath = (path: AlignmentOp[], offset: number, wi: number): WordSupport | undefined => {
+    const w = index.words[wi];
+    if (!w || w.end <= w.start) return undefined;
+    let matched = 0;
+    let covered = 0;
+    for (const op of path) {
+      if (op.op !== "match" && op.op !== "sub") continue;
+      const r = offset + op.refAt;
+      if (r < w.start || r >= w.end) continue;
+      covered++;
+      if (op.op === "match") matched++;
+    }
+    return { matched, covered, length: w.end - w.start };
+  };
+  const matchSupport = (m: Match, wi: number) => supportFromPath(m.path, m.offset, wi);
+  const withSupport = (candidate: PositionCandidate, support: WordSupport | undefined): PositionCandidate =>
+    support ? { ...candidate, support } : candidate;
+
   const toCandidate = (m: Match, confidence: number): PositionCandidate => {
     const end = ref(lockWord(m, observedAt));
     return { word: end, span: { start: ref(firstWord(m)), end }, confidence, cost: normCost(m), per: m.per, ...(m.basmala ? { prefix: "basmala" as const } : {}) };
@@ -867,47 +880,6 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
   };
 
   /** Overlapping or touching ranges describe one location, e.g. shifted spans of the same ayah. */
-  /** Observed indices with a heard `|` between them and the phoneme before. */
-  const boundaryObs = (): Set<number> => {
-    const out = new Set<number>();
-    let j = 0;
-    for (let k = 1; k < observedFrames.length; k++) {
-      const a = observedFrames[k - 1].end, b = observedFrames[k].start;
-      while (j < boundaryFrames.length && boundaryFrames[j] <= a) j++;
-      if (j < boundaryFrames.length && boundaryFrames[j] <= b) out.add(k);
-    }
-    return out;
-  };
-  /** `boundaryCost` per heard boundary the candidate aligns inside a word. */
-  const boundaryPenalty = (m: Match, heard: Set<number>): number => {
-    let n = 0;
-    for (const op of m.path) if ((op.op === "match" || op.op === "sub") && heard.has(op.obsAt) && !isWordStart(m.offset + op.refAt)) n++;
-    return n * boundaryCost;
-  };
-
-  /** Independent exact runs on either side of an edit can identify a passage even when a word is mangled. */
-  const hasAcquisitionFlanks = (m: Match, boundaries: Set<number>): boolean => {
-    if (!isWordStart(m.offset)) return false;
-    let left = 0, right = 0, rightBoundary = false;
-    for (const op of m.path) {
-      if (op.op !== "match") break;
-      left++;
-    }
-    if (left < index.gramSize) return false;
-    for (let i = left + 1; i < m.path.length; i++) {
-      const op = m.path[i];
-      if (op.op !== "match") {
-        right = 0;
-        rightBoundary = false;
-        continue;
-      }
-      right++;
-      rightBoundary ||= isWordStart(m.offset + op.refAt) && boundaries.has(op.obsAt);
-      if (rightBoundary && right >= index.gramSize && left + right >= minPhonemes) return true;
-    }
-    return false;
-  };
-
   const sameLocation = (a: Match, b: Match) => a.offset <= b.offset + b.length && b.offset <= a.offset + a.length;
 
   /** Phoneme offset where the ayah containing `offset` starts. */
@@ -1000,9 +972,8 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     const frames = posteriors;
     const self = frames ? frames.nll(toIds([...observed]), observedFrames[0].start, observedFrames.at(-1)!.end + 1) : 0;
     const matches = frames ? locate().map((m) => ({ ...m, cost: posteriorCost(frames, m, self), decodedCost: m.cost })) : locate();
-    const heardBoundaries = boundaryFrames.length ? boundaryObs() : null;
     const scored = matches
-      .map((m) => ({ m, score: m.cost - priorBonus(m) + (heardBoundaries ? boundaryPenalty(m, heardBoundaries) : 0) }))
+      .map((m) => ({ m, score: m.cost - priorBonus(m) }))
       .sort((a, b) => a.score - b.score || a.m.offset - b.m.offset);
     const distinct: typeof scored = [];
     for (const c of scored) if (!distinct.some((k) => sameLocation(k.m, c.m))) distinct.push(c);
@@ -1022,10 +993,8 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
       const separated = top !== undefined && (resolved || lead(top) >= required);
       const terms = (c: (typeof pool)[number]) => {
         const perFit = Math.max(0, 1 - c.m.per / maxPer);
-        const flankSupport = !everLocked && heardBoundaries && hasAcquisitionFlanks(c.m, heardBoundaries);
         return {
-          // The weighted cost cap still applies. Exact flanks keep one error from shrinking confidence twice.
-          fit: perFit * (flankSupport ? 1 : Math.max(0, 1 - fitCost(c.m) / maxCost)),
+          fit: perFit * Math.max(0, 1 - fitCost(c.m) / maxCost),
           separation: Math.min(1, Math.max(0, 0.5 + lead(c) / (2 * required))),
         };
       };
@@ -1107,8 +1076,8 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
   };
   /** An event repeated (a hold, the take's end): what it withdrew was withdrawn when it was first sent. */
   const settled = (event: PositionEvent): PositionEvent => {
-    if (!event.withdrawn) return event;
-    const { withdrawn: _, ...rest } = event;
+    if (!event.withdrawn && !event.previousWordSupport) return event;
+    const { withdrawn: _, previousWordSupport: __, ...rest } = event;
     return rest;
   };
   const emit = (event: PositionEvent, trace: (from: TrackerState | null) => TrackerTrace): PositionEvent => {
@@ -1116,11 +1085,16 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     const out = marked(event);
     if (openingContest) pageLit(openingContest, out);
     last = out;
-    return options.trace ? { ...out, trace: trace(from) } : out;
+    const stamped = { ...out, speechMs: speechFrame * (frameMs ?? 0) };
+    return options.trace ? { ...stamped, trace: trace(from) } : stamped;
   };
+  const emitMatch = (event: PositionEvent, trace: (from: TrackerState | null) => TrackerTrace, m: Match | null): PositionEvent =>
+    emit(m ? { ...event, observed: event.observed.map((c) => withSupport(c, matchSupport(m, wordOf(c.word)))) } : event, trace);
+  const freeRun = (event: PositionEvent): PositionEvent => ({ ...event, speechMs: speechFrame * (frameMs ?? 0), freeRun: true });
   const bare = (event: PositionEvent) => {
-    const { spanHold: _, timeMs: __, trace: ___, withdrawn: ____, ...rest } = event;
-    return JSON.stringify(rest);
+    const { spanHold: _, timeMs: __, trace: ___, withdrawn: ____, previousWordSupport: _____, ...rest } = event;
+    // Evidence metadata does not decide whether to publish another position.
+    return JSON.stringify(rest, (key, value) => key === "support" ? undefined : value);
   };
   const unchanged = (event: PositionEvent) => !!last && bare(last) === bare(event);
 
@@ -1130,7 +1104,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     if (a.lock && !everLocked && longestSpanAt(allSpans, lastWord(a.lock)) !== null) arm = true;
     if (unchanged(a.event) && !final) return [];
     if (a.lock && !final) lockedOn = a.lock;
-    const out = emit(a.event, a.trace);
+    const out = emitMatch(a.event, a.trace, a.lock);
     // refinements.noLostBeforeLock: a memorization session has not lost its place before it first found it. Only the
     // report changes: `last` keeps the assessment, so trimming and re-emission work as before.
     if (noLostBeforeLock && !everLocked && out.state === "lost" && !final) {
@@ -1146,7 +1120,15 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     decision: null,
   });
 
+  const observeSpeech = (ph: DecodedPhoneme) => {
+    // Declared opening and regular acquisition may both see buffered phonemes.
+    if (ph.end <= previousPhoneEnd) return;
+    const isBreath = previousPhoneEnd >= 0 && isPause(previousPhoneEnd, ph.start) && ph.conf < BREATH_CONFIDENCE;
+    previousPhoneEnd = ph.end;
+    if (!isBreath) speechFrame = ph.end + 1;
+  };
   const observe = (ph: DecodedPhoneme) => {
+    observeSpeech(ph);
     breath = heardEnd >= 0 && isPause(heardEnd, ph.start) && ph.conf < BREATH_CONFIDENCE;
     heardEnd = ph.end;
     observedFrames.push({ start: ph.start, end: ph.end });
@@ -1354,7 +1336,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     return last;
   };
 
-  const startLocal = (m: Match, heardAt: HeardAt = observedAt) => {
+  const startLocal = (m: Match, heardAt: HeardAt = observedAt, contest = false) => {
     // refinements.declaredStart: a new lock (a relocation, a reacquisition) ends the take's opening contest, and the
     // second look a move waits for (refinements.declaredMove).
     openingContest = null;
@@ -1365,12 +1347,21 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     runWord = m.length > 0 ? lastWord(m) : index.wordAt(Math.max(0, m.offset - 1));
     weakEntry = consonantConfirm && entry.weak;
     wordHeard = { word: runWord, heard: (consonantConfirm || rivalHold) && m.length > 0 ? heardIn(m, runWord) : "" };
+    const support = new Map<number, WordSupport>();
+    if (m.length > 0) {
+      const from = contest ? firstWord(m) : Math.max(firstWord(m), spokenStep(runWord, -1));
+      for (let wi = from; wi <= runWord; wi++) {
+        const own = matchSupport(m, wi);
+        if (own) support.set(wi, own);
+      }
+    }
     local = createLocalSearch(
       index,
-      { offset: m.offset + m.length, origin: m.offset, edits: Math.round(m.per * m.length), wordMatches: entry.matches, consonantMatches: entry.consonants },
+      { offset: m.offset + m.length, origin: m.offset, edits: Math.round(m.per * m.length), wordMatches: entry.matches, consonantMatches: entry.consonants, support },
       {
         countMatches: consonantConfirm || rivalHold,
         countConsonants: consonantConfirm || rivalHold,
+        openingContest: contest,
         restartNoEntry,
         ...(bounds && { passage: bounds.phonemes }),
       },
@@ -1481,13 +1472,14 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
       twin = null;
     }
     if (memorization) frozen ??= steady;
-    const anchor = settled(last!);
+    const anchor = refreshPositionSupport(settled(last!));
     holding = anchor;
     local = null;
     weak = false;
     pending = null;
     reacquiring = true;
-    const event: PositionEvent = { ...anchor, timeMs: lastFrame * (frameMs ?? 0), hold: "start" };
+    // The hold hears nothing new, so it keeps the time the held word was heard.
+    const event: PositionEvent = { ...anchor, hold: "start" };
     return options.trace ? { ...event, trace: quietTrace(anchor.state, "locked") } : event;
   };
 
@@ -1568,18 +1560,19 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     const from = ex.entry;
     const homeText = phonesBetween(ex.home + from, ex.home + ex.length);
     const destText = phonesBetween(ex.dest + from, ex.dest + ex.length);
-    const homeCost = anchorFitCost(homeText, ex.phones);
+    const homeFit = anchorFit(homeText, ex.phones);
     const destCost = anchorFitCost(destText, ex.phones);
     // Exact copies tie. A one-word variant pays that word, so the copy that was heard stays cheaper.
-    if (homeCost === null || destCost === null || homeCost > destCost) return null;
+    if (!homeFit || destCost === null || homeFit.cost > destCost) return null;
     const end = ex.home + ex.length - 1;
+    const support = supportFromPath(homeFit.path, index.words[ex.home + from].start + homeFit.start, end);
     const event: PositionEvent = {
       type: "position",
       v: EVENT_SCHEMA_VERSION,
       timeMs: lastFrame * (frameMs ?? 0),
       referenceVersion: index.version,
       expected: expectedFor(ref(ex.home)),
-      observed: [{ word: ref(end), span: { start: ref(ex.home), end: ref(end) }, confidence: 1, cost: 0, per: 0 }],
+      observed: [withSupport({ word: ref(end), span: { start: ref(ex.home), end: ref(end) }, confidence: 1, cost: 0, per: 0 }, support)],
       state: "locked",
       relocated: { from: ref(ex.dest), to: ref(ex.home) },
     };
@@ -1648,7 +1641,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
         timeMs: lastFrame * (frameMs ?? 0),
         referenceVersion: index.version,
         expected: expectedFor(word),
-        observed: [{ word, span: { start: ref(index.wordAt(pos.origin)), end: word }, confidence: 1, cost: pos.recentCost, per: 0 }],
+        observed: [withSupport({ word, span: { start: ref(index.wordAt(pos.origin)), end: word }, confidence: 1, cost: pos.recentCost, per: 0 }, local?.support(wi))],
         state: "locked",
         relocated: { from: ref(fromWi), to: ref(fromWi) },
       }, (from) => quietTrace(from, "locked"));
@@ -1667,13 +1660,13 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
       timeMs: lastFrame * (frameMs ?? 0),
       referenceVersion: index.version,
       expected: expectedFor(word),
-      observed: [{
+      observed: [withSupport({
         word,
         span: { start: ref(origin), end: word },
         confidence: 1,
         cost: pos.recentCost,
         per: 0,
-      }],
+      }, toWi === fromWi ? local?.support(wi) : pick.support)],
       state: "locked",
       relocated: { from: ref(fromWi), to: ref(toWi) },
     };
@@ -1711,6 +1704,29 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
   const contested = (wi: number, pos: LocalPosition) =>
     rivalHold && pos.wordMatches < Math.min(RIVAL_MATCHES, index.words[wi].end - index.words[wi].start) && wordHeard.word === wi &&
     fitsElsewhere(wi, wordHeard.heard, true);
+
+  const localReportSupport = (wi: number): WordSupport | undefined => {
+    const support = local?.support(wi);
+    if (support || !openingContest || wi < declaredFirst || wi > openingContest.shows) return support;
+    // A local restart can start after the word the contest lets us show. Use the contest's own
+    // alignment. It can establish zero coverage if it never aligned a phoneme to that word.
+    const fit = fitAt(declaredOffset, openingContest.text);
+    return fit ? supportFromPath(fit.path, fit.start, wi) : undefined;
+  };
+
+  /** Reuse only the selected path for the same run. A restart can visit the same word with different evidence. */
+  const refreshedSupport = (candidate: PositionCandidate): WordSupport | undefined => {
+    if (!local || refOrder(candidate.span.start, ref(index.wordAt(local.position().origin))) !== 0) return undefined;
+    const support = localReportSupport(wordOf(candidate.word));
+    if (support && (support.matched !== candidate.support?.matched || support.covered !== candidate.support?.covered)) return support;
+    return undefined;
+  };
+  const refreshPositionSupport = (event: PositionEvent): PositionEvent => {
+    if (event.state !== "locked") return event;
+    const [candidate, ...others] = event.observed;
+    const support = refreshedSupport(candidate);
+    return support ? { ...event, observed: [withSupport(candidate, support), ...others] } : event;
+  };
 
   /** The local search's position as an event, or null when its word and run start haven't changed. */
   const localEvent = (shortlist: TraceCandidate[]): PositionEvent | null => {
@@ -1750,14 +1766,18 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
       if (pos.previousMatches < Math.min(ADVANCE_MATCHES, index.words[before].end - index.words[before].start)) return null;
       observed = { ...candidate, word: ref(before), span: { ...candidate.span, end: ref(before) } };
     }
+    const previousSupport = last!.state === "locked" && !newRun && refOrder(observed.word, prev.word) > 0
+      ? refreshedSupport(prev)
+      : undefined;
     const event: PositionEvent = {
       type: "position",
       v: EVENT_SCHEMA_VERSION,
       timeMs: lastFrame * (frameMs ?? 0),
       referenceVersion: index.version,
       expected: expectedFor(observed.word),
-      observed: [observed],
+      observed: [withSupport(observed, localReportSupport(wordOf(observed.word)))],
       state: "locked",
+      ...(previousSupport && { previousWordSupport: { word: prev.word, support: previousSupport } }),
     };
     emittedSinceLock = true;
     return emit(event, (from) => quietTrace(from, "locked", shortlist));
@@ -1798,7 +1818,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
         const fromWi = anchorWi >= 0 ? anchorWi : -1;
         const rebind = fromWi >= 0 ? takeJump(fromWi, a.lock) : null;
         startLocal(a.lock);
-        return [...released, ...(rebind ? [rebind] : []), emit({ ...a.event, expected: expectedFor(a.event.observed[0].word) }, a.trace)];
+        return [...released, ...(rebind ? [rebind] : []), emitMatch({ ...a.event, expected: expectedFor(a.event.observed[0].word) }, a.trace, a.lock)];
       }
     }
     // Between surahs the last position stays on screen, unless nothing locks for a while.
@@ -1806,8 +1826,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     // Junk that fits nowhere would otherwise favour passages with text before the recited phrase to absorb it.
     if (a.event.state === "lost") keepLast(LOOKBACK);
     if (holding) {
-      const event: PositionEvent = { ...holding, timeMs: lastFrame * (frameMs ?? 0) };
-      return unchanged(event) ? [] : [emit(event, (from) => quietTrace(from, "locked"))];
+      return unchanged(holding) ? [] : [emit(holding, (from) => quietTrace(from, "locked"))];
     }
     const event = { ...a.event, expected: expectedWhileLost() };
     return unchanged(event) ? [] : [emit(event, a.trace)];
@@ -1841,6 +1860,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
       if (openingContest) {
         const contest = openingContest;
         const rival = hearContest(ph);
+        if (!openingContest) local?.endSupportHistory();
         if (rival !== null) {
           local = null;
           weak = false;
@@ -1869,7 +1889,8 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
           if (heardPhrase.name === "takbir") fatihaNext = true;
           continue;
         }
-        events.push(...reacquire());
+        const positions = reacquire();
+        events.push(...(holding ? positions.map(freeRun) : positions));
         continue;
       }
       const before = local.save();
@@ -1940,7 +1961,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
           startLocal(pending.m);
         } else if (!pending && a.event.state === "lost" && pos.recentCost > maxCost && observed.length >= LOST_AFTER) {
           // Nothing has committed elsewhere. Keep this anchor until the search locks off it, or the session ends.
-          events.push(beginHold());
+          events.push(freeRun(beginHold()));
           continue;
         }
       }
@@ -1953,8 +1974,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
   };
 
   /**
-   * Trim older phonemes and their posterior rows before evaluation. During ref-v3 acquisition the opening stays
-   * available through a temporary `lost` caused by an early error.
+   * Trim older phonemes and their posterior rows before evaluation.
    */
   const trimHistory = () => {
     if (phraseCut) {
@@ -1964,7 +1984,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     }
     if (basmalaHeard) surahStart = true;
     if (takbirHeard) fatihaNext = true;
-    const keep = last?.state === "lost" && (!boundaryToken || everLocked) ? LOOKBACK : MAX_HISTORY;
+    const keep = last?.state === "lost" ? LOOKBACK : MAX_HISTORY;
     if (observed.length <= keep) return;
     keepLast(keep);
     if (observedFrames.length) posteriors?.dropBefore(observedFrames[0].start);
@@ -1983,7 +2003,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     if (a.lock) {
       lockedOn = a.lock;
       if (!everLocked && longestSpanAt(allSpans, lastWord(a.lock)) !== null) arm = true;
-      return [emit(a.event, a.trace)];
+      return [emitMatch(a.event, a.trace, a.lock)];
     }
     observed = saved.observed;
     observedConf = saved.observedConf;
@@ -2020,14 +2040,14 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     // The search never committed. The anchor was held; give it up now.
     if (holding) {
       holding = null;
-      return [lostEvent(timeMs, (from) => quietTrace(from, "lost"))];
+      return [freeRun(lostEvent(timeMs, (from) => quietTrace(from, "lost")))];
     }
+    const event = settled(local && !emittedSinceLock ? lockEvent! : last!);
+    const final = freeRun({ ...refreshPositionSupport(event), timeMs });
     // Nothing followed the lock: its event, with the global search's trace, is still the answer.
     if (local && !emittedSinceLock) {
-      const e = { ...settled(lockEvent!), timeMs };
-      return [e.trace ? { ...e, trace: { ...e.trace, transition: { from: "locked" as const, to: "locked" as const } } } : e];
+      return [final.trace ? { ...final, trace: { ...final.trace, transition: { from: "locked", to: "locked" } } } : final];
     }
-    const final = { ...settled(last!), timeMs };
     return [options.trace ? { ...final, trace: quietTrace(final.state, final.state) } : final];
   };
 
@@ -2427,14 +2447,14 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
       timeMs: lastFrame * (frameMs ?? 0),
       referenceVersion: index.version,
       expected: expectedFor(end),
-      observed: [{ word: end, span: { start: ref(firstWord(m)), end }, confidence, cost, per: m.per }],
+      observed: [withSupport({ word: end, span: { start: ref(firstWord(m)), end }, confidence, cost, per: m.per }, matchSupport(m, shown))],
       state: "locked",
     };
     if (longestSpanAt(allSpans, lastWord(m)) !== null) arm = true;
     hyps?.reset();
     const out = emit(event, (from) => quietTrace(from, "locked"));
     lockEvent = out;
-    startLocal(m, heardAt);
+    startLocal(m, heardAt, contest !== null);
     openingContest = contest;
     // What the lock put on the page, sent before the contest was the tracker's.
     if (contest) pageLit(contest, out);
@@ -2479,7 +2499,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
       timeMs: lastFrame * (frameMs ?? 0),
       referenceVersion: index.version,
       expected: expectedFor(end),
-      observed: [{ word: end, span: { start: ref(firstWord(m)), end }, confidence, cost, per: m.per }],
+      observed: [withSupport({ word: end, span: { start: ref(firstWord(m)), end }, confidence, cost, per: m.per }, matchSupport(m, word))],
       state: "locked",
       ...(withdrawn.length && { withdrawn }),
     };
@@ -2528,23 +2548,25 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     for (let wi = wordOf(c.span.start); wi >= 0 && wi <= wordOf(c.word); wi = spokenStep(wi, 1)) contest.lit.add(wi);
   }
 
+  // Watermarks describe emission context. Keep them out of the tracker's history and deduplication.
+  const stamp = (events: EngineEvent[]): EngineEvent[] => {
+    if (!events.length || frameMs === null || audioFrame === undefined) return events;
+    const audioMs = audioFrame * frameMs;
+    return events.map(event => event.type === "position" ? { ...event, audioMs } : event);
+  };
   return {
-    push: pushPhonemes,
-    end: endTake,
+    push: evidence => stamp(pushPhonemes(evidence)),
+    end: () => stamp(endTake()),
   };
 
   function pushPhonemes(evidence: PhonemeEvidence): EngineEvent[] {
-    if (boundaryToken) {
-      const split = splitBoundaries(evidence, boundaryToken);
-      evidence = split.evidence;
-      if (split.boundaries.length) boundaryFrames = [...boundaryFrames, ...split.boundaries].slice(-512);
-    }
     validate(evidence);
     frameMs = evidence.frameMs;
+    if (evidence.decodedTo !== undefined) audioFrame = Math.max(audioFrame ?? 0, evidence.decodedTo);
     if (evidence.posteriors) withPosteriors = true;
     else decodedOnly = true;
     if (local || reacquiring) return follow(evidence);
-    if (evidence.posteriors) (posteriors ??= new PosteriorFrames(index.tokens.size, boundaryId)).append(evidence.posteriors);
+    if (evidence.posteriors) (posteriors ??= new PosteriorFrames(index.tokens.size)).append(evidence.posteriors);
     const opens = declaredOffset >= 0 && !everLocked;
     const events: EngineEvent[] = [];
     const phs = evidence.phonemes;
@@ -2561,6 +2583,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
         if (local) return [...events, ...follow({ ...evidence, phonemes: phs.slice(i), posteriors: undefined })];
       }
       if (opens && !everLocked) {
+        observeSpeech(phs[i]);
         hearOpening(phs[i]);
         const lock = declaredLock();
         if (lock) {
@@ -2585,7 +2608,7 @@ export function createTracker(index: ReferenceIndex, options: TrackerOptions = {
     if (!local && !reacquiring) {
       const events = cell.length ? acquire(cell) : [];
       cell = [];
-      return [...events, ...(local ? endLocal() : evaluate(true))];
+      return [...events, ...(local ? endLocal() : evaluate(true).map(freeRun))];
     }
     return endLocal();
   }

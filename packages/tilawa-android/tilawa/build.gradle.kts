@@ -13,7 +13,10 @@ plugins {
 val core: File = rootDir.resolve("../tilawa-core")
 val coreBundle: File = core.resolve("dist/embedded/tilawa-embedded.js")
 group = "dev.tilawa"
-version = Regex("\"version\":\\s*\"([^\"]+)\"").find(core.resolve("package.json").readText())!!.groupValues[1]
+val coreVersion = Regex("\"version\":\\s*\"([^\"]+)\"").find(core.resolve("package.json").readText())!!.groupValues[1]
+// Keep the default artifact compatible with the hosted registry. A LiteRT build never replaces it.
+val liteRt = providers.gradleProperty("tilawa.litert").getOrElse("false").toBooleanStrict()
+version = coreVersion + (if (liteRt) "-litert" else "") + providers.gradleProperty("tilawaVersionSuffix").getOrElse("")
 
 android {
     namespace = "dev.tilawa"
@@ -34,6 +37,9 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     sourceSets {
+        getByName("main").java.srcDir(if (liteRt) "src/litert/kotlin" else "src/onnx/kotlin")
+        // The desktop parity fixtures are ONNX even when building the optional Android backend.
+        if (liteRt) getByName("test").java.srcDirs("src/onnx/kotlin", "src/litertTest/kotlin")
         getByName("test").java.srcDir("src/sharedTest/kotlin")
         getByName("test").resources.srcDir("src/sharedTest/fixtures")
         getByName("androidTest").java.srcDir("src/sharedTest/kotlin")
@@ -80,7 +86,11 @@ mavenPublishing {
 publishing.repositories.maven(rootDir.resolve("build/repo")) { name = "local" }
 
 kotlin {
-    compilerOptions.jvmTarget.set(JvmTarget.JVM_17)
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
+        // litert-api:2.5.0 ships Kotlin 2.4 metadata; we only call its pure-Java org.tensorflow.lite.Interpreter API.
+        if (liteRt) freeCompilerArgs.add("-Xskip-metadata-version-check")
+    }
 }
 
 /** Copies the built @tilawa/core/embedded bundle into the AAR's assets (`tilawa/tilawa-embedded.js`). */
@@ -121,7 +131,7 @@ val hostJni = tasks.register<Exec>("hostJni") {
     )
 }
 
-// The v3 lite model (the default) for the tests that need it: `-Ptilawa.modelsDir`, default the Node SDK's cache. They skip without it.
+// The v6 lite model + verifier for the tests that need them: `-Ptilawa.modelsDir`, default the Node SDK's cache. They skip without them.
 val modelsDir = File(providers.gradleProperty("tilawa.modelsDir").getOrElse(System.getProperty("user.home") + "/.cache/tilawa"))
 
 tasks.withType<Test>().configureEach {
@@ -134,13 +144,21 @@ tasks.withType<Test>().configureEach {
     systemProperty("tilawa.e2eReports", providers.gradleProperty("tilawa.e2eReports").getOrElse(""))
 }
 
-// Device test fixtures: the clips, and a registry (the lite model and the reference) the test serves as file:// URLs.
+// Device test fixtures: the clips, and a registry (the v6 lite model, verifier, and ref-v6-45) served as file:// URLs.
 val deviceFixtures = tasks.register<Sync>("deviceFixtures") {
     into(layout.buildDirectory.dir("generated/deviceFixtures"))
     from(files(core.resolve("test/fixtures/tlog-clean-00010-630.wav"), rootDir.resolve("../../web/frontend/e2e/fixtures/multi_036_001_005.wav"))) { into("clips") }
-    from(core.resolve("assets/ref-v3.json")) { into("registry/reference") }
-    from(core.resolve("test/fixtures/tiny-v2")) { into("tiny-v2") }
-    from(modelsDir.resolve("tilawa-v3-lite-c16-l256-int8@1/model.onnx")) { into("registry/models/tilawa-v3-lite-c16-l256-int8/1") }
+    from(core.resolve("assets/ref-v6-45.json")) { into("registry/reference") }
+    if (liteRt) {
+        from(modelsDir) {
+            include("stream_manifest.json", "verifier_manifest.json", "*/*.tflite")
+            into("registry")
+        }
+    } else {
+        from(core.resolve("test/fixtures/tiny-v6")) { into("tiny-v6") }
+        from(modelsDir.resolve("tilawa-v6-lite-int8@2/model.onnx")) { into("registry/models/tilawa-v6-lite-int8/2") }
+        from(modelsDir.resolve("tilawa-v6-verifier-int8@2/verifier.onnx")) { into("registry/models/tilawa-v6-verifier-int8/2") }
+    }
 }
 tasks.configureEach { if (name.matches(Regex("merge\\w*AndroidTestAssets"))) dependsOn(deviceFixtures) }
 
@@ -150,7 +168,7 @@ configurations.configureEach {
 }
 
 dependencies {
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
+    implementation(if (liteRt) "com.google.ai.edge.litert:litert:2.5.0" else "com.microsoft.onnxruntime:onnxruntime-android:1.32.0")
     api("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
 
     testImplementation("junit:junit:4.13.2")

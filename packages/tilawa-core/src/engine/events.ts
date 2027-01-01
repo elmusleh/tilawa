@@ -13,6 +13,13 @@ export interface WordSpan {
   end: WordRef;
 }
 
+/** Phonemes aligned to the named reference word, excluding insertions and deletions from coverage. */
+export interface WordSupport {
+  matched: number;
+  covered: number;
+  length: number;
+}
+
 export interface PositionCandidate {
   /** The most recently recited word. */
   word: WordRef;
@@ -23,6 +30,8 @@ export interface PositionCandidate {
   cost: number;
   /** Unweighted phoneme error rate against the matched span, from the same alignment path. */
   per: number;
+  /** Evidence so far for this candidate's word when its locked alignment is available. */
+  support?: WordSupport;
   /** Set when a leading basmala was recited before the span; it is excluded from `span` and `per`. */
   prefix?: "basmala";
 }
@@ -52,15 +61,24 @@ export interface PositionEvent {
   type: "position";
   v: typeof EVENT_SCHEMA_VERSION;
   timeMs: number;
+  /** Finalized decoder audio time, in ms, when its progress is available. Advances during silence. */
+  audioMs?: number;
+  /** End of the latest decoded speech phoneme in ms. Stays at the last speech during silence. */
+  speechMs?: number;
+  /** A hold report or a terminal settlement. The position can still carry updated word evidence. */
+  freeRun?: true;
   referenceVersion: string;
   expected: WordRef | null;
   /** Ranked best first; deduplicated so each entry is a distinct location. */
   observed: PositionCandidate[];
+  /** Updated alignment evidence for the preceding reported word as the same run moves past it. */
+  previousWordSupport?: { word: WordRef; support: WordSupport };
   state: TrackerState;
   /**
    * Set on the locked event that starts a misfit hold. An open issue stays open only when its own edit makes the
    * heard words after it fit the anchor again; every other open issue ends `uncertain`, as on a lock drop. The
-   * checker's window stays so tokens heard after this are still judged.
+   * checker's window stays so tokens heard after this are still judged. `timeMs` is the held word's own time, not
+   * the time the hold began.
    */
   hold?: "start";
   /**
@@ -83,7 +101,7 @@ export interface PositionEvent {
   withdrawn?: WordRef[];
   /** Present only when the tracker was created with `trace: true`. */
   trace?: TrackerTrace;
-  /** Tilawa-v2, while `ambiguous`: the competing hypotheses retained, best first. */
+  /** While `ambiguous`: the competing hypotheses retained, best first. */
   hypotheses?: PositionCandidate[];
 }
 
@@ -104,6 +122,8 @@ export type PronunciationErrorClass =
   | "consonant_zha_dhal"
   | "consonant_kha_ha"
   | "consonant_shin_sin"
+  /** A consonant swap outside the pairs above (و/ف, or any that makes another word of the reference). */
+  | "consonant_other"
   | "missing_shadda"
   | "madd_natural"
   | "tafkheem"
@@ -148,7 +168,7 @@ export interface CheckerEvent {
   observed?: string;
   confidence: number;
   /**
-   * Occurrence-aware checker (Tilawa-v2): which recitation of this word the decision belongs to, from 1. Absent
+   * Occurrence-aware checker: which recitation of this word the decision belongs to, from 1. Absent
    * unless the checker tracks occurrences.
    */
   occurrence?: number;
