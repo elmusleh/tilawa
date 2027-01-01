@@ -25,7 +25,7 @@ const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getEleme
 const ASSET_BASE = new URL(import.meta.env.VITE_TILAWA_ASSET_BASE ?? "/v3/", location.href).href;
 const params = new URLSearchParams(location.search);
 // Not in the UI: lets tests and developers pin a tier (?tier=lite).
-const TIER = params.get("tier") === "lite" || params.get("tier") === "full" ? (params.get("tier") as "lite" | "full") : "auto";
+const TIER = params.get("tier") === "full" ? "lite" : params.get("tier") === "lite" ? "lite" : undefined;
 
 void cleanupOldClient().then((r) => {
   if (r.databases.length || r.caches.length || r.serviceWorkers)
@@ -151,8 +151,8 @@ function renderTech(t: Tilawa) {
   const rows: [string, string][] = [
     ["Runs on", runsOn],
     ["Model", `${t.model.id}@${t.model.version} (${t.model.tier} tier)`],
-    ...(t.model.wordVerifier
-      ? [["Word verifier", `${t.model.wordVerifier.id}@${t.model.wordVerifier.version}`] as [string, string]]
+    ...(t.model.verifier
+      ? [["Word verifier", `${t.model.verifier.id}@${t.model.verifier.version}`] as [string, string]]
       : []),
     ["Engine", `@tilawa/core ${t.capabilities.sdkVersion ?? ""}, onnxruntime-web ${ortVersion}`],
     ["Reference", t.capabilities.referenceVersion],
