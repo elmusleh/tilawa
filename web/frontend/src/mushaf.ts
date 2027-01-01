@@ -13,7 +13,7 @@
 
 import "./mushaf.css";
 import { fetchFieldData } from "./field";
-import { AR, t } from "./i18n";
+import { AR } from "./i18n";
 import { ayahKey, splitDisplayWords, type QuranText } from "./lib/quran-words";
 import { ScreenWakeController, type WakeLockState } from "./lib/wake-lock";
 import {
@@ -21,17 +21,18 @@ import {
   computeFocusCamera,
   computeTextureScale,
   defaultLineIndex,
-  FOCUS_MOTION_MODES,
-  focusTransitionFactor,
+  FocusMotionController,
   focusVisibleLines,
   findLineIndex,
   hasUpcomingSurah,
+  lineWordProgress,
   MAX_ZOOM,
   MIN_ZOOM,
-  stepFocusMotionMode,
+  normalizeFocusMotionMode,
   normalizeVisibleLines,
   stepVisibleLines,
   stepZoomLevel,
+  type FocusMotionMode,
   type ViewMode,
   type VisibleLines,
 } from "./mushaf/focus";
@@ -39,6 +40,20 @@ import { BookGL, gutter, sheet, FLAT, NX, NY, type FocusWindow, type Pose, type 
 import { arabicDigits, blank as paper, FONT, inkPage, layoutPage, measureWords, PageArt, PH, PW, type Ayah, type Lights } from "./mushaf/page";
 import { OPENING } from "./mushaf/opening";
 import type { PageRequest } from "./mushaf/pages.worker";
+import { ReadingRibbon, type RibbonRecitationState } from "./mushaf/ribbon";
+import {
+  applyDocumentTheme,
+  buildPageTheme,
+  hexToRgb01,
+  loadThemePrefs,
+  resolveTheme,
+  saveThemePrefs,
+  themeSignature,
+  type NightPalette,
+  type PageTheme,
+  type ResolvedTheme,
+  type ThemeMode,
+} from "./mushaf/theme";
 
 type Data = { pages: number[]; juz: number[]; lines?: number[][]; verses: Record<string, string> };
 type Meta = { names: string[]; namesAr: string[]; ayahs: number[] };
@@ -72,9 +87,13 @@ export interface Mushaf {
   onTurn: ((page: number) => void) | null;
   /** Called when the reader turns a page themselves. */
   onUser: (() => void) | null;
+  /** Called when the reader clicks the centre record/stop/replay button in the ribbon. */
+  onReciteToggle: (() => void) | null;
   /** A take is under way: on a wide stage the camera comes in on the page being read and follows its lines. */
   reading(on: boolean): void;
-  /** Switches between 3-line focus view and the full open book. */
+  /** Pushes recitation view, loading progress, and summary text into the centre ribbon button. */
+  setRecitationState(next: RibbonRecitationState): void;
+  /** Switches between focus view and the full open book. */
   setViewMode(mode: ViewMode): void;
   /** Sets the user zoom multiplier (0.5–2.5; 1.0 fits the page width in focus mode). */
   setZoom(zoom: number): void;
@@ -208,8 +227,8 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     const key = keyOf(p, lo);
     const a = arts.get(key);
     if (a) return a;
-    const lay = layoutPage(p, ayahsOf(p), headOf(p), data.lines?.[p - 1], nextOf(p)), { base, inked } = inkPage(lay, scaleOf(lo));
-    return keep(key, new PageArt(lay, scaleOf(lo), base, inked));
+    const lay = layoutPage(p, ayahsOf(p), headOf(p), data.lines?.[p - 1], nextOf(p)), { base, inked } = inkPage(lay, scaleOf(lo), pageTheme);
+    return keep(key, new PageArt(lay, scaleOf(lo), base, inked, pageTheme));
   }
   /** The texture of page p, drawn with this take's lights. */
   function texture(p: number, lo = false): WebGLTexture | null {
@@ -244,7 +263,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     if (ready(p, lo) || asked.has(key)) return;
     if (!pool.length) return void (queue.some(([q, l]) => q === p && l === lo) || queue.push([p, lo]));
     asked.add(key);
-    const req: PageRequest = { id: generation, page: p, ayahs: ayahsOf(p), head: headOf(p), printed: data.lines?.[p - 1] ?? null, next: nextOf(p), scale: scaleOf(lo), bare: !lo };
+    const req: PageRequest = { id: generation, page: p, ayahs: ayahsOf(p), head: headOf(p), printed: data.lines?.[p - 1] ?? null, next: nextOf(p), scale: scaleOf(lo), bare: !lo, theme: pageTheme };
     const w = pool.reduce((x, y) => (y.busy < x.busy ? y : x));
     w.busy++;
     w.worker.postMessage(req);
@@ -267,7 +286,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     const lo = !r.base, key = keyOf(r.lay.page, lo);
     if (r.id !== generation || arts.has(key)) { r.inked.close(); r.base?.close(); return; }
     asked.delete(key);
-    keep(key, new PageArt(r.lay, scaleOf(lo), r.base ?? r.inked, r.inked));
+    keep(key, new PageArt(r.lay, scaleOf(lo), r.base ?? r.inked, r.inked, pageTheme));
     arrived.push([r.lay.page, lo]);
     wake();
   };
@@ -304,18 +323,15 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
   const cam = { x: 0, y: 0, zoom: 1, tilt: 0.14, yaw: 0 };
   let readingOn = false;
 
-  // Reading view preferences: focus view (3/5/7 lines around the current line), user zoom, and keep-awake.
+  // Reading view preferences: focus view (3/5/7 lines), user zoom, keep-awake, worth-a-second-look, theme & motion.
   const PREF_MODE = "tilawa:mushaf-mode";
   const PREF_ZOOM = "tilawa:mushaf-zoom";
   const PREF_AWAKE = "tilawa:mushaf-awake";
   const PREF_LINES = "tilawa:mushaf-lines";
-  const PREF_NIGHT_INK = "tilawa:mushaf-night-ink";
+  const PREF_WORTH = "tilawa:mushaf-worth";
   const PREF_FOCUS_MOTION = "tilawa:mushaf-focus-motion";
-  const loadFocusMotion = (): (typeof FOCUS_MOTION_MODES)[number] => {
-    try {
-      const saved = localStorage.getItem(PREF_FOCUS_MOTION);
-      return FOCUS_MOTION_MODES.find((option) => option === saved) ?? "gentle";
-    } catch { return "gentle"; }
+  const loadFocusMotion = (): FocusMotionMode => {
+    try { return normalizeFocusMotionMode(localStorage.getItem(PREF_FOCUS_MOTION)); } catch { return "glide"; }
   };
   const loadLines = (): VisibleLines => {
     try { return normalizeVisibleLines(Number(localStorage.getItem(PREF_LINES)) || 3); } catch { return 3; }
@@ -332,31 +348,36 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
   const loadAwake = (): boolean => {
     try { return localStorage.getItem(PREF_AWAKE) !== "0"; } catch { return true; }
   };
-  const loadNightInk = (): boolean => {
-    try { return localStorage.getItem(PREF_NIGHT_INK) === "1"; } catch { return false; }
+  const loadWorth = (): boolean => {
+    try { return localStorage.getItem(PREF_WORTH) !== "0"; } catch { return true; }
   };
+
+  const darkMedia = typeof window !== "undefined" && window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+  let themePrefs = loadThemePrefs();
+  let resolvedTheme: ResolvedTheme = resolveTheme(themePrefs.mode, darkMedia?.matches ?? false);
+  let pageTheme: PageTheme = buildPageTheme(resolvedTheme, themePrefs.night);
+  let paperRgb: [number, number, number] = hexToRgb01(pageTheme.bg);
+  applyDocumentTheme(resolvedTheme, themePrefs.night);
+
   let viewMode: ViewMode = loadMode();
   let focusZoom = loadZoom();
   let focusLines: VisibleLines = loadLines();
-  let focusMotion = loadFocusMotion();
+  let effectiveLines: VisibleLines = focusLines;
+  let focusMotion: FocusMotionMode = loadFocusMotion();
   let bookZoom = 1;
   let keepAwake = loadAwake();
-  let nightInk = loadNightInk();
-  let worthVisible = true;
+  let worthVisible = loadWorth();
+  document.body.classList.toggle("mushaf-hide-notes", !worthVisible);
+
   const activeZoom = () => (viewMode === "focus" ? focusZoom : bookZoom);
   let lockedAyah: string | null = null;
   let manualLine: number | null = null;
   let manualOverride = false;
   let manualPanX = 0;
   let lastMaxPanX = 0;
-  root.classList.toggle("mushaf-night-ink", nightInk);
-  // Set initial worth-a-second-look visibility
-  const summaryEl = document.getElementById('summary') as HTMLParagraphElement;
-  if (summaryEl) {
-    summaryEl.style.display = worthVisible ? 'block' : 'none';
-  }
   let focusMix = viewMode === "focus" ? 1 : 0;
-  const focusBandAnim = { top: 0.1, bot: 0.3, feather: 0.025, lineMid: 0.2, lineHalf: 0.026, ready: false, page: 0 };
+  const focusMotionCtrl = new FocusMotionController();
+  let lastFocusState = { top: 0.1, bot: 0.3, feather: 0.025, lineMid: 0.2, lineHalf: 0.026, ty: 0 };
 
   /** On a phone, reading in close: the text block (776 of the page's 1000 wide) fills the screen's width. */
   const closeZoom = () => (W - 28) / (pw * 0.776);
@@ -390,55 +411,33 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     root.setAttribute("aria-label", AR ? `مصحف مفتوح على الصفحتين ${arabicDigits(at)} و${arabicDigits(at + 1)}. استخدم الأسهم لتقليب الصفحات.` : `A mushaf open at pages ${at} and ${at + 1}. Use the arrow keys to turn the pages.`);
   }
 
-  // Match mobile/PWA browser chrome to the calm dark reading canvas.
-  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", "#0c0d10");
+  // ------------------------------------------------------------------------------------------- Unified reading ribbon
+  let presenting = false;
+  let hudTimer = 0;
+  let wakeState: WakeLockState = "off";
+  const wakeCtrl = new ScreenWakeController({
+    onState(next) {
+      wakeState = next;
+      syncControls();
+    },
+  });
+  wakeState = wakeCtrl.state;
 
-  // ------------------------------------------------------------------------------------------- Reading controls bar
-  const ICON_EXPAND = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>`;
-  const ICON_COMPRESS = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14h6v6M20 10h-6V4M14 10l7-7M10 14l-7 7"/></svg>`;
-  const ICON_AWAKE = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>`;
-  const controls = document.createElement("div");
-  controls.className = "mushaf-controls";
-  controls.setAttribute("role", "toolbar");
-  controls.setAttribute("aria-label", t("Reading view controls", "خيارات عرض القراءة"));
-  controls.innerHTML = `
-    <div class="mushaf-seg" role="group" aria-label="${t("Reading view", "وضع العرض")}">
-      <button type="button" data-mode="focus" aria-pressed="true">${t("3-line focus", "تركيز ٣ أسطر")}</button>
-      <button type="button" data-mode="book" aria-pressed="false">${t("Full book", "المصحف كاملًا")}</button>
-    </div>
-    <span class="mushaf-sep" aria-hidden="true"></span>
-    <div class="mushaf-group" role="group" aria-label="${t("Zoom", "التكبير")}">
-      <button type="button" data-zoom="out" aria-label="${t("Zoom out", "تصغير")}" title="${t("Zoom out (-)", "تصغير (-)")}">−</button>
-      <button type="button" data-zoom="reset" class="mushaf-zoom-val" aria-label="${t("Reset zoom", "إعادة التكبير")}" title="${t("Reset zoom (0)", "إعادة التكبير (0)")}">100%</button>
-      <button type="button" data-zoom="in" aria-label="${t("Zoom in", "تكبير")}" title="${t("Zoom in (+)", "تكبير (+)")}">+</button>
-    </div>
-    <span class="mushaf-sep mushaf-line-only" aria-hidden="true"></span>
-    <div class="mushaf-group mushaf-line-only" role="group" aria-label="${t("Move by line", "التنقل بالأسطر")}">
-      <button type="button" data-line="prev" aria-label="${t("Previous line", "السطر السابق")}" title="${t("Previous line (↑)", "السطر السابق (↑)")}">↑</button>
-      <button type="button" data-line="next" aria-label="${t("Next line", "السطر التالي")}" title="${t("Next line (↓)", "السطر التالي (↓)")}">↓</button>
-    </div>
-    <span class="mushaf-sep mushaf-line-only" aria-hidden="true"></span>
-    <button type="button" class="mushaf-line-only mushaf-lines-val" data-lines aria-label="${t("Lines shown", "عدد الأسطر المعروضة")}" title="${t("Lines shown: 3, 5 or 7 (L)", "عدد الأسطر المعروضة: ٣ أو ٥ أو ٧ (L)")}">3</button>
-    <button type="button" class="mushaf-line-only mushaf-motion-val" data-motion aria-label="${t("Movement style", "أسلوب الحركة")}">Gentle</button>
-    <span class="mushaf-sep" aria-hidden="true"></span>
-    <button type="button" data-worth aria-pressed="true" aria-label="${t("Show Worth a second look", "إظهار تنبيهات المراجعة")}" title="${t("Toggle Worth a second look visibility", "تبديل ظهور تنبيهات المراجعة")}">🔔</button>
-    <button type="button" data-night aria-pressed="false" aria-label="${t("Night reading: black and white", "القراءة الليلية: أبيض وأسود")}" title="${t("Toggle black-and-white night reading", "تبديل القراءة الليلية بالأبيض والأسود")}">◐</button>
-    <button type="button" data-awake aria-pressed="true" aria-label="${t("Keep screen awake", "إبقاء الشاشة مضاءة")}" title="${t("Keep screen awake while reading", "إبقاء الشاشة مضاءة أثناء القراءة")}">${ICON_AWAKE}<span class="mushaf-awake-label">${t("Awake", "مضاءة")}</span></button>
-    <button type="button" data-present aria-pressed="false" aria-label="${t("Presentation fullscreen", "وضع العرض الكامل")}" title="${t("Presentation fullscreen (P)", "وضع العرض الكامل (P)")}">${ICON_EXPAND}<span class="mushaf-present-label">${t("Full screen", "ملء الشاشة")}</span></button>
-  `;
-  stage.append(controls);
-  const location = document.createElement("div");
-  location.className = "mushaf-location";
-  location.setAttribute("role", "status");
-  location.setAttribute("aria-live", "polite");
-  location.setAttribute("aria-atomic", "true");
-  location.innerHTML = `<span data-location-surah></span><span class="mushaf-location-page" data-location-page></span><span data-location-juz></span>`;
-  stage.append(location);
-  const locationSurah = location.querySelector<HTMLElement>("[data-location-surah]")!;
-  const locationPage = location.querySelector<HTMLElement>("[data-location-page]")!;
-  const locationJuz = location.querySelector<HTMLElement>("[data-location-juz]")!;
-  let lastLocationPage: number | null = null;
-  let locationTimer = 0;
+  const ribbon = new ReadingRibbon(stage, {
+    onViewMode: (m) => setViewMode(m),
+    onFocusLines: (n) => setVisibleLines(n),
+    onZoomStep: (dir) => setZoom(stepZoomLevel(activeZoom(), dir)),
+    onZoomReset: () => { manualPanX = 0; setZoom(1); },
+    onLineStep: (dir) => stepLine(dir),
+    onMotion: (m) => setFocusMotion(m),
+    onKeepAwake: (on) => setKeepAwake(on),
+    onWorthVisible: (on) => setWorthVisible(on),
+    onThemeMode: (m) => setThemeMode(m),
+    onNightPalette: (p) => setNightPalette(p),
+    onPresent: (on) => setPresent(on),
+    onReciteToggle: () => api.onReciteToggle?.(),
+  });
+
   function syncLocation(p: number, lay: ReturnType<typeof activeLayout>, lineIdx: number) {
     if (!lay) return;
     const line = lay.lines[lineIdx];
@@ -466,93 +465,57 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     }
     ayahIndex = Math.max(0, Math.min(total - 1, ayahIndex < 0 ? (surahStart[surah - 1] ?? 0) : ayahIndex));
     const name = meta.namesAr[surah - 1] ?? "";
-    const pageText = arabicDigits(p);
-    const juzText = arabicDigits(lastAtOrBefore(data.juz, ayahIndex) + 1);
-    const surahText = `سورة ${name}`;
-    if (locationSurah.textContent !== surahText) locationSurah.textContent = surahText;
-    if (locationPage.textContent !== pageText) locationPage.textContent = pageText;
-    if (locationJuz.textContent !== juzText) locationJuz.textContent = `الجزء ${juzText}`;
-    const ariaLabel = t(
-      `${name}, page ${p}, juz ${lastAtOrBefore(data.juz, ayahIndex) + 1}`,
-      `سورة ${name}، الصفحة ${pageText}، الجزء ${juzText}`,
-    );
-    if (location.getAttribute("aria-label") !== ariaLabel) location.setAttribute("aria-label", ariaLabel);
-    if (lastLocationPage !== null && lastLocationPage !== p) {
-      locationPage.dataset.changing = "true";
-      clearTimeout(locationTimer);
-      locationTimer = window.setTimeout(() => { delete locationPage.dataset.changing; }, 1500);
-    }
-    lastLocationPage = p;
+    const juz = lastAtOrBefore(data.juz, ayahIndex) + 1;
+    ribbon.syncLocation(name, p, juz);
   }
-  const btnFocus = controls.querySelector<HTMLButtonElement>('[data-mode="focus"]')!;
-  const btnBook = controls.querySelector<HTMLButtonElement>('[data-mode="book"]')!;
-  const btnZoomOut = controls.querySelector<HTMLButtonElement>('[data-zoom="out"]')!;
-  const btnZoomVal = controls.querySelector<HTMLButtonElement>('[data-zoom="reset"]')!;
-  const btnZoomIn = controls.querySelector<HTMLButtonElement>('[data-zoom="in"]')!;
-  const btnLinePrev = controls.querySelector<HTMLButtonElement>('[data-line="prev"]')!;
-  const btnLineNext = controls.querySelector<HTMLButtonElement>('[data-line="next"]')!;
-  const btnLines = controls.querySelector<HTMLButtonElement>("[data-lines]")!;
-  const btnMotion = controls.querySelector<HTMLButtonElement>("[data-motion]")!;
-  const btnWorth = controls.querySelector<HTMLButtonElement>("[data-worth]")!;
-  const btnNight = controls.querySelector<HTMLButtonElement>("[data-night]")!;
-  const btnAwake = controls.querySelector<HTMLButtonElement>("[data-awake]")!;
-  const btnPresent = controls.querySelector<HTMLButtonElement>("[data-present]")!;
 
-  let presenting = false;
-  let hudTimer = 0;
+  function applyThemeChange() {
+    const nextResolved = resolveTheme(themePrefs.mode, darkMedia?.matches ?? false);
+    const nextPage = buildPageTheme(nextResolved, themePrefs.night);
+    const changedPages = themeSignature(nextPage) !== themeSignature(pageTheme);
+    resolvedTheme = nextResolved;
+    pageTheme = nextPage;
+    paperRgb = hexToRgb01(pageTheme.bg);
+    applyDocumentTheme(resolvedTheme, themePrefs.night);
+    if (changedPages) {
+      forget(false);
+      if (scale > 0) {
+        if (pool.length) for (const { worker } of pool) worker.postMessage({ warm: [scale, scale * 0.42], theme: pageTheme });
+        else idle(() => { paper(scale, false, pageTheme); paper(scale * 0.42, false, pageTheme); });
+      }
+    }
+    syncControls();
+    wake();
+  }
 
-  let wakeState: WakeLockState = "off";
-  const wakeCtrl = new ScreenWakeController({
-    onState(next) {
-      wakeState = next;
-      syncAwakeButton();
-    },
+  function setThemeMode(mode: ThemeMode) {
+    if (themePrefs.mode === mode) return;
+    themePrefs = { ...themePrefs, mode };
+    saveThemePrefs(themePrefs);
+    applyThemeChange();
+  }
+
+  function setNightPalette(night: NightPalette) {
+    themePrefs = { ...themePrefs, night };
+    saveThemePrefs(themePrefs);
+    applyThemeChange();
+  }
+
+  darkMedia?.addEventListener("change", () => {
+    if (themePrefs.mode === "system") applyThemeChange();
   });
-  wakeState = wakeCtrl.state;
-
-  function syncAwakeButton() {
-    const active = keepAwake || readingOn || presenting;
-    const supported = wakeCtrl.supported;
-    btnAwake.setAttribute("aria-pressed", String(supported && active));
-    btnAwake.dataset.state = wakeState;
-    btnAwake.disabled = !supported;
-    if (!supported) {
-      btnAwake.title = t("Screen Wake Lock is not supported by this browser", "هذا المتصفح لا يدعم ميزة إبقاء الشاشة مضاءة");
-    } else if (wakeState === "active") {
-      btnAwake.title = t("Screen stays awake while Tilawa is open (click to allow sleep)", "الشاشة تبقى مضاءة ما دامت الصفحة مفتوحة (اضغط للسماح بالسكون)");
-    } else if (active && wakeState === "pending") {
-      btnAwake.title = t("Keep awake enabled — click or tap anywhere to activate", "إبقاء الشاشة مفعّل — انقر في أي مكان لتنشيطه");
-    } else {
-      btnAwake.title = t("Prevent screen from sleeping or locking while reading", "منع الشاشة من السكون أو القفل أثناء القراءة");
-    }
-  }
 
   function setKeepAwake(on: boolean) {
     keepAwake = on;
     try { localStorage.setItem(PREF_AWAKE, on ? "1" : "0"); } catch {}
     void wakeCtrl.setReason("awake", on);
-    syncAwakeButton();
-  }
-
-  function setNightInk(on: boolean) {
-    nightInk = on;
-    root.classList.toggle("mushaf-night-ink", on);
-    try { localStorage.setItem(PREF_NIGHT_INK, on ? "1" : "0"); } catch {}
     syncControls();
-    wake();
   }
 
   function setWorthVisible(on: boolean) {
     worthVisible = on;
-    // Hide/show the summary element based on worthVisible state
-    const summaryEl = document.getElementById('summary') as HTMLParagraphElement;
-    if (summaryEl) {
-      if (on) {
-        summaryEl.style.display = 'block';
-      } else {
-        summaryEl.style.display = 'none';
-      }
-    }
+    try { localStorage.setItem(PREF_WORTH, on ? "1" : "0"); } catch {}
+    document.body.classList.toggle("mushaf-hide-notes", !on);
     syncControls();
     wake();
   }
@@ -595,7 +558,6 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     wake();
   }
   document.addEventListener("fullscreenchange", () => {
-    // Pressing Esc exits native browser fullscreen: exit presentation mode in lockstep.
     if (!document.fullscreenElement && presenting) setPresent(false);
   });
 
@@ -603,35 +565,22 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     const isFocus = viewMode === "focus";
     document.body.classList.toggle("mushaf-focus", isFocus);
     root.classList.toggle("focus-mode", isFocus);
-    controls.dataset.mode = viewMode;
-    location.hidden = viewMode !== "focus";
-    btnFocus.setAttribute("aria-pressed", String(isFocus));
-    btnBook.setAttribute("aria-pressed", String(!isFocus));
-    btnPresent.setAttribute("aria-pressed", String(presenting));
-    btnPresent.innerHTML = `${presenting ? ICON_COMPRESS : ICON_EXPAND}<span class="mushaf-present-label">${presenting ? t("Exit", "خروج") : t("Full screen", "ملء الشاشة")}</span>`;
-    btnPresent.setAttribute("aria-label", presenting ? t("Exit presentation fullscreen", "الخروج من وضع العرض الكامل") : t("Presentation fullscreen", "وضع العرض الكامل"));
-    btnPresent.title = presenting ? t("Exit full screen (Esc)", "الخروج من ملء الشاشة (Esc)") : t("Presentation full screen (P)", "وضع العرض الكامل (P)");
-    const z = activeZoom();
-    const pct = Math.round(z * 100);
-    btnZoomVal.textContent = `${AR ? arabicDigits(pct) : pct}%`;
-    btnZoomOut.disabled = z <= MIN_ZOOM + 0.005;
-    btnZoomIn.disabled = z >= MAX_ZOOM - 0.005;
-    btnLines.textContent = t(`${focusLines} lines`, `${arabicDigits(focusLines)} أسطر`);
-    btnLines.setAttribute("aria-label", t(`${focusLines} lines selected; extra lines appear at page and chapter starts, click for more`, `${arabicDigits(focusLines)} أسطر محددة؛ تظهر أسطر إضافية عند بداية الصفحة والسورة، اضغط للمزيد`));
-    const motionLabel = focusMotion === "scroll" ? t("Slow scroll", "تمرير بطيء") : focusMotion === "quick" ? t("Quick", "سريع") : t("Gentle", "هادئ");
-    const motionNames = t("Quick, Gentle, Slow scroll", "سريع، هادئ، تمرير بطيء");
-    btnMotion.textContent = motionLabel;
-    btnMotion.setAttribute("aria-label", t(`Movement style: ${motionLabel}; click to change`, `أسلوب الحركة: ${motionLabel}؛ اضغط للتغيير`));
-    btnMotion.title = t(`Movement style: ${motionLabel}. Click to cycle through ${motionNames}.`, `أسلوب الحركة: ${motionLabel}. اضغط للتبديل بين ${motionNames}.`);
-    btnNight.setAttribute("aria-pressed", String(nightInk));
-    btnNight.title = nightInk
-      ? t("Black-and-white night reading is on", "القراءة الليلية بالأبيض والأسود مفعّلة")
-      : t("Turn on black-and-white night reading", "تشغيل القراءة الليلية بالأبيض والأسود");
-    btnWorth.setAttribute("aria-pressed", String(worthVisible));
-    btnWorth.title = worthVisible
-      ? t("Worth a second look is on", "تنبيهات المراجعة مفعّلة")
-      : t("Turn on Worth a second look", "تشغيل تنبيهات المراجعة");
-    syncAwakeButton();
+    ribbon.sync({
+      viewMode,
+      focusLines,
+      effectiveLines,
+      focusMotion,
+      zoom: activeZoom(),
+      presenting,
+      keepAwake,
+      awakeActive: keepAwake || readingOn || presenting,
+      wakeSupported: wakeCtrl.supported,
+      wakeState,
+      worthVisible,
+      themeMode: themePrefs.mode,
+      resolvedTheme,
+      nightPalette: themePrefs.night,
+    });
     edges();
   }
 
@@ -639,14 +588,14 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     const snapped = normalizeVisibleLines(next);
     if (snapped === focusLines) return;
     focusLines = snapped;
+    effectiveLines = snapped;
     try { localStorage.setItem(PREF_LINES, String(focusLines)); } catch {}
-    // Let the new window animate into place instead of snapping.
-    focusBandAnim.ready = false;
+    focusMotionCtrl.reset();
     syncControls();
     wake();
   }
 
-  function setFocusMotion(next: (typeof FOCUS_MOTION_MODES)[number]) {
+  function setFocusMotion(next: FocusMotionMode) {
     if (next === focusMotion) return;
     focusMotion = next;
     try { localStorage.setItem(PREF_FOCUS_MOTION, focusMotion); } catch {}
@@ -667,12 +616,10 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
   function setViewMode(next: ViewMode) {
     if (next === viewMode) return;
     viewMode = next;
-    // Switching to Full book resets bookZoom to 100% so the full open two-page spread is shown immediately.
     if (next === "book") bookZoom = 1;
     manualPanX = 0;
     try { localStorage.setItem(PREF_MODE, viewMode); } catch {}
     syncControls();
-    // Mode change may expand/contract the stage grid in CSS: wait a tick for layout, then refresh scale.
     scheduleScaleRefresh();
     wake();
   }
@@ -691,24 +638,6 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     scheduleScaleRefresh();
     wake();
   }
-
-  controls.addEventListener("click", (e) => {
-    const btn = (e.target as HTMLElement).closest("button");
-    if (!btn) return;
-    if (btn === btnFocus) setViewMode("focus");
-    else if (btn === btnBook) setViewMode("book");
-    else if (btn === btnZoomIn) setZoom(stepZoomLevel(activeZoom(), 1));
-    else if (btn === btnZoomOut) setZoom(stepZoomLevel(activeZoom(), -1));
-    else if (btn === btnZoomVal) { manualPanX = 0; setZoom(1); }
-    else if (btn === btnLinePrev) stepLine(-1);
-    else if (btn === btnLineNext) stepLine(1);
-    else if (btn === btnLines) setVisibleLines(stepVisibleLines(focusLines, 1));
-    else if (btn === btnMotion) setFocusMotion(stepFocusMotionMode(focusMotion));
-    else if (btn === btnNight) setNightInk(!nightInk);
-    else if (btn === btnWorth) setWorthVisible(!worthVisible);
-    else if (btn === btnAwake) setKeepAwake(!keepAwake);
-    else if (btn === btnPresent) setPresent(!presenting);
-  });
 
   // ------------------------------------------------------------------------------------------- Turning
   /** One leaf turning from spread `from` to spread `to`. Forward, the left page turns over to the right. */
@@ -816,10 +745,9 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
   /** A step as the reader means it: on a phone or in 3-line focus, to the facing page first, then over the leaf. */
   function step(dir: 1 | -1, landAtBottom = false) {
     api.onUser?.();
-    manualPanX = 0;
     manualOverride = true;
     manualLine = landAtBottom ? 999 : null;
-    focusBandAnim.ready = false;
+    focusMotionCtrl.reset();
     if (!wide || viewMode === "focus") {
       if (dir > 0 && focus === "r" && at + 1 <= last()) { focus = "l"; edges(); wake(); return; }
       if (dir < 0 && focus === "l") { focus = "r"; edges(); wake(); return; }
@@ -846,7 +774,6 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     );
     api.onUser?.();
     const next = cur + delta;
-    manualPanX = 0;
     if (next >= 0 && next < lay.lines.length) {
       manualOverride = true;
       manualLine = next;
@@ -966,7 +893,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
         const moved = pan.dx / (pw * cam.zoom), flick = Math.abs(speed) > 0.45;
         if (Math.abs(moved) > 0.22 || flick) {
           focus = focus === "r" ? "l" : "r";
-          manualLine = null; manualOverride = true; focusBandAnim.ready = false;
+          manualLine = null; manualOverride = true; focusMotionCtrl.reset();
           edges();
         }
       }
@@ -985,7 +912,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
         l.land = () => { if (heldDir > 0) baseL = back; else baseR = back; head = at; };
       } else if (!wide || viewMode === "focus") {
         focus = heldDir > 0 ? "r" : "l";
-        manualLine = null; manualOverride = true; focusBandAnim.ready = false;
+        manualLine = null; manualOverride = true; focusMotionCtrl.reset();
       }
       return wake();
     }
@@ -1028,7 +955,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     const target = e.target as HTMLElement | null;
     if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) return;
     if (e.altKey) return;
-    const insideMushaf = target === root || controls.contains(target);
+    const insideMushaf = target === root || ribbon.contains(target);
     if ((e.ctrlKey || e.metaKey) && !insideMushaf) return;
     if (e.key === "+" || e.key === "=") {
       e.preventDefault();
@@ -1065,7 +992,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     if (!leaves.length) {
       const [wx, wy] = book.unproject(x, y, pageZ() * 0.7);
       const p = wx < 0 ? baseL : baseR, ux = (wx < 0 ? 1 + wx / pw : wx / pw) * PW, uy = ((ph / 2 - wy) / ph) * PH;
-      const inFocusStrip = focusMix <= 0.5 || (p === activePage() && uy / PH >= focusBandAnim.top - focusBandAnim.feather && uy / PH <= focusBandAnim.bot + focusBandAnim.feather);
+      const inFocusStrip = focusMix <= 0.5 || (p === activePage() && uy / PH >= lastFocusState.top - lastFocusState.feather && uy / PH <= lastFocusState.bot + lastFocusState.feather);
       const a = inFocusStrip ? arts.get(`${p}:hi`) : undefined;
       if (a && Math.abs(wx) <= pw) for (const w of a.art.lay.words.values()) if (!w.end && ux >= w.x0 && ux <= w.x1 && Math.abs(uy - (w.y - a.art.lay.f * 0.2)) < a.art.lay.f * 0.75) { found = w.k; break; }
     }
@@ -1093,8 +1020,8 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
       scale = next;
       forget(false);
       // The bare paper at both sizes, before a riffle needs it.
-      if (pool.length) for (const { worker } of pool) worker.postMessage({ warm: [scale, scale * 0.42] });
-      else idle(() => { paper(scale, false); paper(scale * 0.42, false); });
+      if (pool.length) for (const { worker } of pool) worker.postMessage({ warm: [scale, scale * 0.42], theme: pageTheme });
+      else idle(() => { paper(scale, false, pageTheme); paper(scale * 0.42, false, pageTheme); });
     }
   }
 
@@ -1199,7 +1126,13 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
       );
       if (!manualOverride && (wordOnPage || lockedAyah)) manualLine = lineIdx;
       const visibleLines = focusVisibleLines(lay, lineIdx, focusLines);
-      const band = computeFocusBand(lay, lineIdx, visibleLines, hasUpcomingSurah(lay, lineIdx));
+      if (visibleLines !== effectiveLines) {
+        effectiveLines = visibleLines;
+        syncControls();
+      }
+      const isContinuousFlow = focusMotion === "flow" && !manualOverride && !!wordOnPage;
+      const flowAdvance = isContinuousFlow ? lineWordProgress(lay, lineIdx, wordOnPage.k) : 0;
+      const band = computeFocusBand(lay, lineIdx, visibleLines, hasUpcomingSurah(lay, lineIdx), flowAdvance);
       syncLocation(p, lay, lineIdx);
       const fc = computeFocusCamera({
         W,
@@ -1211,32 +1144,33 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
         userZoom: focusZoom,
         pageScale: !presenting && visibleLines === 3 ? 0.88 : 1,
         textOnly: presenting && visibleLines === 7,
-        word: manualOverride ? null : wordOnPage,
-        manualPanX: manualOverride || !wordOnPage ? manualPanX : undefined,
+        manualPanX,
       });
       zoom = fc.zoom;
       tx = fc.tx;
-      ty = fc.ty;
       lastMaxPanX = fc.maxPanX;
       tilt = 0;
       yaw = 0;
       targetFocusMix = 1;
       leaning = true;
-      const kBand = !focusBandAnim.ready || focusBandAnim.page !== p ? 1 : focusTransitionFactor(dt, focusMotion, reduced);
-      focusBandAnim.top += (band.uvTop - focusBandAnim.top) * kBand;
-      focusBandAnim.bot += (band.uvBot - focusBandAnim.bot) * kBand;
-      focusBandAnim.feather += (band.uvFeather - focusBandAnim.feather) * kBand;
-      focusBandAnim.lineMid += (band.uvLineMid - focusBandAnim.lineMid) * kBand;
-      focusBandAnim.lineHalf += (band.uvLineHalf - focusBandAnim.lineHalf) * kBand;
-      if (lay) {
-        focusBandAnim.ready = true;
-        focusBandAnim.page = p;
-      }
-      if (
-        Math.abs(band.uvTop - focusBandAnim.top) > 0.0005 ||
-        Math.abs(band.uvBot - focusBandAnim.bot) > 0.0005 ||
-        Math.abs(band.uvLineMid - focusBandAnim.lineMid) > 0.0005
-      ) busy = true;
+      const stepped = focusMotionCtrl.step(
+        p,
+        {
+          top: band.uvTop,
+          bot: band.uvBot,
+          feather: band.uvFeather,
+          lineMid: band.uvLineMid,
+          lineHalf: band.uvLineHalf,
+          ty: fc.ty,
+        },
+        dt,
+        focusMotion,
+        reduced,
+        isContinuousFlow,
+      );
+      lastFocusState = stepped.state;
+      ty = stepped.state.ty;
+      if (stepped.moving) busy = true;
     } else {
       if (!wide) {
         if (searching) zoom = Math.min(1, (W - 20) / (2 * pw + pw * 0.08));
@@ -1258,12 +1192,13 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     }
 
     root.classList.toggle("leaning", leaning);
-    const kc = focusedNow ? focusTransitionFactor(dt, focusMotion, reduced) : reduced ? 1 : 1 - Math.exp(-dt / (searching ? 380 : 170));
-    const ky = focusedNow ? focusTransitionFactor(dt, focusMotion, reduced) : reduced ? 1 : 1 - Math.exp(-dt / 420);
+    const kc = reduced ? 1 : 1 - Math.exp(-dt / (searching ? 380 : focusedNow ? 140 : 170));
+    const ky = reduced ? 1 : 1 - Math.exp(-dt / 420);
     if (pan?.mode === "page") cam.x = clamp(pan.base - pan.dx / cam.zoom, -pw / 2, pw / 2);
     else cam.x += (tx - cam.x) * kc;
     cam.zoom += (zoom - cam.zoom) * kc;
-    cam.y += (ty - cam.y) * ky;
+    if (focusedNow) cam.y = ty;
+    else cam.y += (ty - cam.y) * ky;
     cam.tilt += (tilt - cam.tilt) * kc;
     cam.yaw += (yaw - cam.yaw) * kc;
     focusMix += (targetFocusMix - focusMix) * kc;
@@ -1306,13 +1241,16 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     const focusWin: FocusWindow | undefined = focusMix > 0.001 ? {
       mix: focusMix,
       side: focus === "r" ? 1 : -1,
-      top: focusBandAnim.top,
-      bot: focusBandAnim.bot,
-      feather: focusBandAnim.feather,
-      lineMid: focusBandAnim.lineMid,
-      lineHalf: focusBandAnim.lineHalf,
+      top: lastFocusState.top,
+      bot: lastFocusState.bot,
+      feather: lastFocusState.feather,
+      lineMid: lastFocusState.lineMid,
+      lineHalf: lastFocusState.lineHalf,
     } : undefined;
-    book.render({ ...cam, y: cam.y + lift / 2 / cam.zoom }, sheets, TL, TR, focusWin);
+    book.render({ ...cam, y: cam.y + lift / 2 / cam.zoom }, sheets, TL, TR, focusWin, {
+      night: resolvedTheme === "night",
+      paperRgb,
+    });
     if (!painted) { painted = true; stage.classList.add("mushaf-ready"); loadText(); }
     trim();
     if (busy || pan) wake();
@@ -1355,7 +1293,6 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
       const [s, a] = ref(i);
       lockedAyah = `${s}:${a}`;
       manualOverride = false;
-      manualPanX = 0;
       const arrived = show(i);
       if (first) void arrived.then(() => {
         if (mode !== "lock") return;
@@ -1382,7 +1319,6 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
       const i = index(s, a), p = pageOf(i), k = `${s}:${a}:${w}`;
       lockedAyah = `${s}:${a}`;
       manualOverride = false;
-      manualPanX = 0;
       if (k !== turnedFor && (norm(p) !== at || focus !== (p % 2 ? "r" : "l"))) void show(i);
       if (lights.current) lights.said.add(lights.current);
       for (let j = 0; j < w; j++) lights.said.add(`${s}:${a}:${j}`);
@@ -1412,11 +1348,15 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     },
     onTurn: null,
     onUser: null,
+    onReciteToggle: null,
     reading(on) {
       readingOn = on;
       void wakeCtrl.setReason("reading", on);
-      syncAwakeButton();
+      syncControls();
       wake();
+    },
+    setRecitationState(next) {
+      ribbon.setRecitationState(next);
     },
     setViewMode,
     setZoom,

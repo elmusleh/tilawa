@@ -6,6 +6,8 @@
  * printed page's; without them, ours, set so the page's ayahs fill its fifteen lines.
  */
 
+import { buildPageTheme, DEFAULT_NIGHT_PALETTE, hexWithAlpha, themeSignature, type PageTheme } from "./theme";
+
 export const PW = 1000;
 export const PH = 1470;
 export const FONT = '"DigitalKhatt V2"';
@@ -17,6 +19,8 @@ const GOLD = "#b48632";
 const GOLD_LIGHT = "#dcbc75";
 const PAPER = "#f5edd9";
 const HEAT = "#c9560a";
+const NIGHT_HEAT = "#ff6b4a";
+export const DEFAULT_DAY_THEME: PageTheme = buildPageTheme("day", DEFAULT_NIGHT_PALETTE);
 
 export type Word = { k: string; a: string; text: string; x0: number; x1: number; y: number; end: boolean; /** Set this much wider (or narrower) than the font. */ sx: number };
 type Line = { kind: "text" | "sura" | "basmala" | "ghost"; y: number; words: Word[]; surah?: string; span?: [number, number] };
@@ -258,21 +262,27 @@ function star(g: Ctx, x: number, y: number, r: number, points = 8, inner = 0.55)
 }
 
 /** The frame: a band of eight-pointed stars between cobalt and gold rules, rosettes at the corners. */
-function frame(g: Ctx, x0: number, y0: number, x1: number, y1: number) {
+function frame(g: Ctx, x0: number, y0: number, x1: number, y1: number, theme: PageTheme) {
   const bw = 30;
-  g.fillStyle = "rgba(220, 188, 117, 0.2)";
+  const night = theme.mode === "night";
+  const cBand = night ? hexWithAlpha(theme.text, 0.05) : "rgba(220, 188, 117, 0.2)";
+  const cOuter = night ? hexWithAlpha(theme.text, 0.24) : COBALT;
+  const cInner = night ? hexWithAlpha(theme.text, 0.14) : GOLD;
+  const cStar = night ? hexWithAlpha(theme.text, 0.18) : GOLD_LIGHT;
+  const cPaper = night ? theme.bg : PAPER;
+  g.fillStyle = cBand;
   g.fillRect(x0, y0, x1 - x0, bw); g.fillRect(x0, y1 - bw, x1 - x0, bw);
   g.fillRect(x0, y0 + bw, bw, y1 - y0 - 2 * bw); g.fillRect(x1 - bw, y0 + bw, bw, y1 - y0 - 2 * bw);
-  g.strokeStyle = COBALT; g.lineWidth = 3.2; g.strokeRect(x0, y0, x1 - x0, y1 - y0);
-  g.strokeStyle = GOLD; g.lineWidth = 1.2; g.strokeRect(x0 + 5, y0 + 5, x1 - x0 - 10, y1 - y0 - 10);
-  g.strokeStyle = GOLD; g.lineWidth = 1.2; g.strokeRect(x0 + bw - 5, y0 + bw - 5, x1 - x0 - 2 * bw + 10, y1 - y0 - 2 * bw + 10);
-  g.strokeStyle = COBALT; g.lineWidth = 1.8; g.strokeRect(x0 + bw, y0 + bw, x1 - x0 - 2 * bw, y1 - y0 - 2 * bw);
+  g.strokeStyle = cOuter; g.lineWidth = 3.2; g.strokeRect(x0, y0, x1 - x0, y1 - y0);
+  g.strokeStyle = cInner; g.lineWidth = 1.2; g.strokeRect(x0 + 5, y0 + 5, x1 - x0 - 10, y1 - y0 - 10);
+  g.strokeStyle = cInner; g.lineWidth = 1.2; g.strokeRect(x0 + bw - 5, y0 + bw - 5, x1 - x0 - 2 * bw + 10, y1 - y0 - 2 * bw + 10);
+  g.strokeStyle = cOuter; g.lineWidth = 1.8; g.strokeRect(x0 + bw, y0 + bw, x1 - x0 - 2 * bw, y1 - y0 - 2 * bw);
   const motif = (x: number, y: number, i: number) => {
     if (i % 2) {
-      g.fillStyle = COBALT; g.beginPath(); g.moveTo(x, y - 4.6); g.lineTo(x + 4.6, y); g.lineTo(x, y + 4.6); g.lineTo(x - 4.6, y); g.fill();
+      g.fillStyle = cOuter; g.beginPath(); g.moveTo(x, y - 4.6); g.lineTo(x + 4.6, y); g.lineTo(x, y + 4.6); g.lineTo(x - 4.6, y); g.fill();
     } else {
-      star(g, x, y, 9.6, 8, 0.6); g.fillStyle = GOLD_LIGHT; g.fill(); g.strokeStyle = COBALT; g.lineWidth = 1.2; g.stroke();
-      g.fillStyle = COBALT; g.beginPath(); g.arc(x, y, 2.2, 0, Math.PI * 2); g.fill();
+      star(g, x, y, 9.6, 8, 0.6); g.fillStyle = cStar; g.fill(); g.strokeStyle = cOuter; g.lineWidth = 1.2; g.stroke();
+      g.fillStyle = cOuter; g.beginPath(); g.arc(x, y, 2.2, 0, Math.PI * 2); g.fill();
     }
   };
   const along = (ax: number, ay: number, bx: number, by: number) => {
@@ -283,37 +293,45 @@ function frame(g: Ctx, x0: number, y0: number, x1: number, y1: number) {
   along(x0 + c, y0 + m, x1 - c, y0 + m); along(x0 + c, y1 - m, x1 - c, y1 - m);
   along(x0 + m, y0 + c, x0 + m, y1 - c); along(x1 - m, y0 + c, x1 - m, y1 - c);
   for (const [x, y] of [[x0 + m, y0 + m], [x1 - m, y0 + m], [x0 + m, y1 - m], [x1 - m, y1 - m]]) {
-    g.beginPath(); g.arc(x, y, 22, 0, Math.PI * 2); g.fillStyle = PAPER; g.fill();
-    g.strokeStyle = GOLD; g.lineWidth = 1.6; g.stroke();
-    g.beginPath(); g.arc(x, y, 18, 0, Math.PI * 2); g.strokeStyle = COBALT; g.lineWidth = 2; g.stroke();
-    star(g, x, y, 14.5, 8, 0.5); g.fillStyle = COBALT; g.fill();
-    star(g, x, y, 7, 8, 0.5); g.fillStyle = GOLD_LIGHT; g.fill();
+    g.beginPath(); g.arc(x, y, 22, 0, Math.PI * 2); g.fillStyle = cPaper; g.fill();
+    g.strokeStyle = cInner; g.lineWidth = 1.6; g.stroke();
+    g.beginPath(); g.arc(x, y, 18, 0, Math.PI * 2); g.strokeStyle = cOuter; g.lineWidth = 2; g.stroke();
+    star(g, x, y, 14.5, 8, 0.5); g.fillStyle = cOuter; g.fill();
+    star(g, x, y, 7, 8, 0.5); g.fillStyle = cStar; g.fill();
   }
 }
 
 /** A surah's title: a gilt cartouche with the name on a paper plate, in one line of the page. */
-function cartouche(g: Ctx, line: Line, L: number, R: number, f: number) {
+function cartouche(g: Ctx, line: Line, L: number, R: number, f: number, theme: PageTheme) {
   const [t, b] = line.span!, h = (b - t) * 0.84, y = (t + b) / 2, y0 = y - h / 2;
+  const night = theme.mode === "night";
+  const cFill = night ? hexWithAlpha(theme.text, 0.08) : "#efdfb4";
+  const cLattice = night ? hexWithAlpha(theme.text, 0.1) : "rgba(28, 42, 210, 0.16)";
+  const cOuter = night ? hexWithAlpha(theme.text, 0.36) : COBALT;
+  const cInner = night ? hexWithAlpha(theme.text, 0.2) : GOLD;
+  const cStar = night ? hexWithAlpha(theme.accent, 0.55) : GOLD_LIGHT;
+  const cPaper = night ? theme.bg : PAPER;
+  const cTitle = night ? theme.text : COBALT;
   g.save();
-  g.fillStyle = "#efdfb4"; g.fillRect(L, y0, R - L, h);
+  g.fillStyle = cFill; g.fillRect(L, y0, R - L, h);
   // A lattice of small lozenges.
   g.beginPath(); g.rect(L, y0, R - L, h); g.clip();
-  g.strokeStyle = "rgba(28, 42, 210, 0.16)"; g.lineWidth = 1;
+  g.strokeStyle = cLattice; g.lineWidth = 1;
   for (let x = L - h; x < R + h; x += 14) { g.beginPath(); g.moveTo(x, y0); g.lineTo(x + h, y0 + h); g.moveTo(x + h, y0); g.lineTo(x, y0 + h); g.stroke(); }
   g.restore();
-  g.strokeStyle = COBALT; g.lineWidth = 2.6; g.strokeRect(L, y0, R - L, h);
-  g.strokeStyle = GOLD; g.lineWidth = 1.1; g.strokeRect(L + 4, y0 + 4, R - L - 8, h - 8);
+  g.strokeStyle = cOuter; g.lineWidth = 2.6; g.strokeRect(L, y0, R - L, h);
+  g.strokeStyle = cInner; g.lineWidth = 1.1; g.strokeRect(L + 4, y0 + 4, R - L - 8, h - 8);
   // The plate.
   const pw = (R - L) * 0.46, px = (L + R) / 2 - pw / 2, ph = h * 0.7, py = y - ph / 2, r = ph / 2;
   g.beginPath(); g.roundRect(px, py, pw, ph, r);
-  g.fillStyle = PAPER; g.fill(); g.strokeStyle = COBALT; g.lineWidth = 2; g.stroke();
-  g.beginPath(); g.roundRect(px + 4, py + 4, pw - 8, ph - 8, r - 4); g.strokeStyle = GOLD; g.lineWidth = 1; g.stroke();
+  g.fillStyle = cPaper; g.fill(); g.strokeStyle = cOuter; g.lineWidth = 2; g.stroke();
+  g.beginPath(); g.roundRect(px + 4, py + 4, pw - 8, ph - 8, r - 4); g.strokeStyle = cInner; g.lineWidth = 1; g.stroke();
   for (const x of [L + h * 0.62, R - h * 0.62]) {
-    g.beginPath(); g.arc(x, y, h * 0.34, 0, Math.PI * 2); g.fillStyle = PAPER; g.fill(); g.strokeStyle = GOLD; g.lineWidth = 1.2; g.stroke();
-    star(g, x, y, h * 0.27, 8, 0.52); g.fillStyle = COBALT; g.fill();
-    star(g, x, y, h * 0.12, 8, 0.5); g.fillStyle = GOLD_LIGHT; g.fill();
+    g.beginPath(); g.arc(x, y, h * 0.34, 0, Math.PI * 2); g.fillStyle = cPaper; g.fill(); g.strokeStyle = cInner; g.lineWidth = 1.2; g.stroke();
+    star(g, x, y, h * 0.27, 8, 0.52); g.fillStyle = cOuter; g.fill();
+    star(g, x, y, h * 0.12, 8, 0.5); g.fillStyle = cStar; g.fill();
   }
-  g.fillStyle = COBALT; g.textAlign = "center";
+  g.fillStyle = cTitle; g.textAlign = "center";
   g.font = `${Math.min(f * 0.95, h * 0.5)}px ${FONT}`;
   g.fillText(`سورة ${line.surah}`, (L + R) / 2, y + h * 0.16);
   g.textAlign = "right";
@@ -321,52 +339,63 @@ function cartouche(g: Ctx, line: Line, L: number, R: number, f: number) {
 
 const blanks = new Map<string, Canvas>();
 /** Paper and frame, the same on every page: drawn once a scale (call ahead of time; it takes a while). */
-export function blank(scale: number, opening: boolean): Canvas {
-  const key = `${scale}:${opening}`;
+export function blank(scale: number, opening: boolean, theme: PageTheme = DEFAULT_DAY_THEME): Canvas {
+  const key = `${scale}:${opening}:${themeSignature(theme)}`;
   let c = blanks.get(key);
   if (c) return c;
-  if (blanks.size > 3) blanks.clear();
+  if (blanks.size > 4) blanks.clear();
   c = canvas(Math.round(PW * scale), Math.round(PH * scale));
   const g = ctx(c);
+  const night = theme.mode === "night";
   g.scale(scale, scale);
-  g.fillStyle = PAPER; g.fillRect(0, 0, PW, PH);
-  // Mottling and a faint toning toward the edges, as old paper has.
-  const tone = g.createRadialGradient(PW / 2, PH * 0.46, PH * 0.25, PW / 2, PH / 2, PH * 0.78);
-  tone.addColorStop(0, "rgba(255, 252, 240, 0.35)"); tone.addColorStop(1, "rgba(170, 130, 60, 0.13)");
-  g.fillStyle = tone; g.fillRect(0, 0, PW, PH);
-  g.save();
-  g.scale(1 / scale, 1 / scale);
-  g.fillStyle = g.createPattern(grainTile(), "repeat")!;
-  g.fillRect(0, 0, PW * scale, PH * scale);
-  g.restore();
-  frame(g, 48, 96, 952, 1370);
+  g.fillStyle = night ? theme.bg : PAPER; g.fillRect(0, 0, PW, PH);
+  if (!night) {
+    // Mottling and a faint toning toward the edges, as old paper has.
+    const tone = g.createRadialGradient(PW / 2, PH * 0.46, PH * 0.25, PW / 2, PH / 2, PH * 0.78);
+    tone.addColorStop(0, "rgba(255, 252, 240, 0.35)"); tone.addColorStop(1, "rgba(170, 130, 60, 0.13)");
+    g.fillStyle = tone; g.fillRect(0, 0, PW, PH);
+    g.save();
+    g.scale(1 / scale, 1 / scale);
+    g.fillStyle = g.createPattern(grainTile(), "repeat")!;
+    g.fillRect(0, 0, PW * scale, PH * scale);
+    g.restore();
+  }
+  frame(g, 48, 96, 952, 1370, theme);
   if (opening) {
     // The opening pages: the text sits in a medallion of its own.
     const x0 = 196, x1 = 804, y0 = 330, y1 = 1190;
+    const cOuter = night ? hexWithAlpha(theme.text, 0.32) : COBALT;
+    const cInner = night ? hexWithAlpha(theme.text, 0.2) : GOLD;
+    const cStar = night ? hexWithAlpha(theme.accent, 0.5) : GOLD_LIGHT;
     g.save();
     g.beginPath(); g.moveTo(x0, y1); g.lineTo(x0, y0 + 160); g.quadraticCurveTo(x0, y0, PW / 2, y0 - 40); g.quadraticCurveTo(x1, y0, x1, y0 + 160); g.lineTo(x1, y1); g.closePath();
-    g.fillStyle = "rgba(220, 188, 117, 0.14)"; g.fill();
-    g.strokeStyle = COBALT; g.lineWidth = 2.6; g.stroke();
-    g.setLineDash([2, 7]); g.strokeStyle = GOLD; g.lineWidth = 2.4; g.lineCap = "round";
+    g.fillStyle = night ? hexWithAlpha(theme.text, 0.04) : "rgba(220, 188, 117, 0.14)"; g.fill();
+    g.strokeStyle = cOuter; g.lineWidth = 2.6; g.stroke();
+    g.setLineDash([2, 7]); g.strokeStyle = cInner; g.lineWidth = 2.4; g.lineCap = "round";
     g.translate(PW / 2, (y0 + y1) / 2); g.scale(0.955, 0.965); g.translate(-PW / 2, -(y0 + y1) / 2); g.stroke();
     g.restore();
-    for (let i = 0; i < 7; i++) { const x = 230 + i * 90; star(g, x, 1240, 9, 8, 0.6); g.fillStyle = i % 2 ? COBALT : GOLD_LIGHT; g.fill(); }
+    for (let i = 0; i < 7; i++) { const x = 230 + i * 90; star(g, x, 1240, 9, 8, 0.6); g.fillStyle = i % 2 ? cOuter : cStar; g.fill(); }
   }
   blanks.set(key, c);
   return c;
 }
 
 /** The page: paper, frame, header, cartouches and the page medallion. Words are drawn over it (see draw). */
-function paintBase(lay: Layout, scale: number): Canvas {
+function paintBase(lay: Layout, scale: number, theme: PageTheme): Canvas {
   const c = canvas(Math.round(PW * scale), Math.round(PH * scale));
   const g = ctx(c);
-  g.drawImage(blank(scale, lay.opening), 0, 0);
+  const night = theme.mode === "night";
+  const cHead = night ? hexWithAlpha(theme.text, 0.72) : COBALT;
+  const cOuter = night ? hexWithAlpha(theme.text, 0.32) : COBALT;
+  const cInner = night ? hexWithAlpha(theme.text, 0.2) : GOLD;
+  const cPaper = night ? theme.bg : PAPER;
+  g.drawImage(blank(scale, lay.opening, theme), 0, 0);
   g.scale(scale, scale);
   g.direction = "rtl";
   g.textAlign = "right";
   g.textBaseline = "alphabetic";
   // Header: the surah at the right, the juz at the left.
-  g.fillStyle = COBALT;
+  g.fillStyle = cHead;
   g.font = `31px ${FONT}`;
   g.fillText(lay.head[0], 940, 70);
   g.textAlign = "left";
@@ -379,20 +408,20 @@ function paintBase(lay: Layout, scale: number): Canvas {
   g.fillText(juz[1].trim(), after, 70);
   g.textAlign = "right";
   // The page number in a small medallion.
-  star(g, PW / 2, 1418, 34, 12, 0.84); g.fillStyle = PAPER; g.fill(); g.strokeStyle = GOLD; g.lineWidth = 1.5; g.stroke();
-  g.beginPath(); g.arc(PW / 2, 1418, 24, 0, Math.PI * 2); g.strokeStyle = COBALT; g.lineWidth = 1.4; g.stroke();
-  g.textAlign = "center"; g.font = `${lay.number.length > 2 ? 46 : DIGITS}px ${FONT}`; g.fillStyle = COBALT;
+  star(g, PW / 2, 1418, 34, 12, 0.84); g.fillStyle = cPaper; g.fill(); g.strokeStyle = cInner; g.lineWidth = 1.5; g.stroke();
+  g.beginPath(); g.arc(PW / 2, 1418, 24, 0, Math.PI * 2); g.strokeStyle = cOuter; g.lineWidth = 1.4; g.stroke();
+  g.textAlign = "center"; g.font = `${lay.number.length > 2 ? 46 : DIGITS}px ${FONT}`; g.fillStyle = cHead;
   g.fillText(lay.number, PW / 2, 1427);
   g.textAlign = "right";
 
   const [L, R] = lay.opening ? OPENING_SIDES : SIDES;
   for (const line of lay.lines) {
-    if (line.kind === "sura") cartouche(g, line, L, R, lay.f);
+    if (line.kind === "sura") cartouche(g, line, L, R, lay.f, theme);
     else if (line.kind === "basmala") {
-      g.fillStyle = INK; g.font = `${lay.f}px ${FONT}`; g.textAlign = "center";
+      g.fillStyle = night ? theme.text : INK; g.font = `${lay.f}px ${FONT}`; g.textAlign = "center";
       g.fillText(BASMALA, PW / 2, line.y); g.textAlign = "right";
     } else if (line.kind === "ghost") {
-      g.fillStyle = "rgba(35, 28, 18, 0.24)";
+      g.fillStyle = night ? hexWithAlpha(theme.text, 0.2) : "rgba(35, 28, 18, 0.24)";
       let x = R, n = 0;
       while (x > L + 30) { const w = 30 + (((lay.page * 31 + line.y * 7 + n++ * 53) % 97) / 97) * 90; g.beginPath(); g.roundRect(Math.max(L, x - w), line.y - lay.f * 0.42, Math.min(w, x - L), lay.f * 0.42, 4); g.fill(); x -= w + 16; }
     }
@@ -406,18 +435,21 @@ function setWord(g: Ctx, w: Word) {
   g.save(); g.translate(w.x1, w.y); g.scale(w.sx, 1); g.fillText(w.text, 0, 0); g.restore();
 }
 
-const plainInk = (w: Word) => (w.end ? COBALT : INK);
+const plainInk = (w: Word, theme: PageTheme = DEFAULT_DAY_THEME) => {
+  if (theme.mode === "night") return w.end ? hexWithAlpha(theme.accent, 0.85) : theme.text;
+  return w.end ? COBALT : INK;
+};
 
 /** A page as it's printed: the bare page (for redrawing what a take lights) and the page with its words. */
-export function inkPage(lay: Layout, scale: number): { base: Canvas; inked: Canvas } {
-  const base = paintBase(lay, scale);
+export function inkPage(lay: Layout, scale: number, theme: PageTheme = DEFAULT_DAY_THEME): { base: Canvas; inked: Canvas } {
+  const base = paintBase(lay, scale, theme);
   const inked = canvas(base.width, base.height);
   const g = ctx(inked);
   g.drawImage(base, 0, 0);
   g.scale(scale, scale);
   g.direction = "rtl"; g.textAlign = "right"; g.textBaseline = "alphabetic";
   g.font = `${lay.f}px ${FONT}`;
-  for (const w of lay.words.values()) { g.fillStyle = plainInk(w); setWord(g, w); }
+  for (const w of lay.words.values()) { g.fillStyle = plainInk(w, theme); setWord(g, w); }
   return { base, inked };
 }
 
@@ -449,13 +481,14 @@ const scratch = canvas(1, 1), scratchCtx = ctx(scratch);
 export class PageArt {
   readonly lay: Layout;
   readonly scale: number;
+  readonly theme: PageTheme;
   private readonly base: Source;
   readonly inked: Source;
   private readonly w: number;
   private readonly h: number;
 
-  constructor(lay: Layout, scale: number, base: Source, inked: Source) {
-    this.lay = lay; this.scale = scale; this.base = base; this.inked = inked;
+  constructor(lay: Layout, scale: number, base: Source, inked: Source, theme: PageTheme = DEFAULT_DAY_THEME) {
+    this.lay = lay; this.scale = scale; this.base = base; this.inked = inked; this.theme = theme;
     this.w = Math.round(PW * scale); this.h = Math.round(PH * scale);
   }
 
@@ -471,12 +504,16 @@ export class PageArt {
    * redrawn in texture pixels (null: nothing changed) and its pixels (the patch, valid until the next draw).
    */
   draw(l: Lights, now: number): { moving: boolean; dirty: Rect | null; patch: Canvas } {
-    const { lay } = this, f = lay.f;
+    const { lay, theme } = this, f = lay.f;
+    const night = theme.mode === "night";
+    const accent = night ? theme.accent : COBALT;
+    const heat = night ? NIGHT_HEAT : HEAT;
+    const pillInk = night ? theme.accentInk : PAPER;
     let moving = false;
     const box = (w: Word, padX = 0.12, top = 0.98, bottom = 0.6): Rect => [w.x0 - f * padX, w.y - f * top, w.x1 - w.x0 + 2 * f * padX, f * (top + bottom)];
 
-    // Each word's look: its ink, and the marker under it (a finished take's ayahs, an ayah lighting up on a lock).
-    const looks = new Map<Word, { ink: string; marker: number; hover: boolean }>();
+    // Each word's look: its ink, subtle said underline in night mode, and marker under it.
+    const looks = new Map<Word, { ink: string; marker: number; hover: boolean; saidUnder: boolean }>();
     for (const w of lay.words.values()) {
       let marker = l.lits.has(w.a) ? 0.15 : 0;
       const start = l.glows.get(w.a);
@@ -487,11 +524,27 @@ export class PageArt {
         if (t > 0 && t < 1) marker = Math.max(marker, t < 0.22 ? (t / 0.22) * 0.26 : 0.26 * (1 - (t - 0.22) / 0.78) ** 1.4);
       }
       const mark = l.marks.has(w.k);
-      const ink = mark ? HEAT : w.k === l.current || w.end || l.said.has(w.k) || l.lits.has(w.a) ? COBALT : INK;
-      looks.set(w, { ink, marker: Math.round(marker * 400) / 400, hover: l.hover === w.k && l.hover !== l.current });
+      const isSaid = l.said.has(w.k) || l.lits.has(w.a);
+      const ink = night
+        ? mark
+          ? heat
+          : w.end
+            ? hexWithAlpha(accent, 0.85)
+            : theme.text
+        : mark
+          ? heat
+          : w.k === l.current || w.end || isSaid
+            ? COBALT
+            : INK;
+      looks.set(w, {
+        ink,
+        marker: Math.round(marker * 400) / 400,
+        hover: l.hover === w.k && l.hover !== l.current,
+        saidUnder: night && isSaid && !mark && !w.end && w.k !== l.current,
+      });
     }
 
-    // The cursor: a cobalt pill that glides from the last word to this one along the line.
+    // The cursor: a high-contrast accent pill that glides from the last word to this one along the line.
     let pill: { r: Rect; alpha: number; heat: boolean } | null = null;
     const cur = l.current ? lay.words.get(l.current) : undefined;
     if (cur) {
@@ -516,8 +569,8 @@ export class PageArt {
     const add = (r: Rect) => (dirty = dirty ? union(dirty, r) : r);
     const margin = (r: Rect, m: number): Rect => [r[0] - m, r[1] - m, r[2] + 2 * m, r[3] + 2 * m];
     for (const [w, look] of looks) {
-      const sig = `${look.ink}|${look.marker}|${look.hover}`;
-      if ((this.sigs.get(w.k) ?? `${plainInk(w)}|0|false`) !== sig) { this.sigs.set(w.k, sig); add(margin(box(w, 0.2), f * 0.2)); }
+      const sig = `${look.ink}|${look.marker}|${look.hover}|${look.saidUnder}`;
+      if ((this.sigs.get(w.k) ?? `${plainInk(w, theme)}|0|false|false`) !== sig) { this.sigs.set(w.k, sig); add(margin(box(w, 0.2), f * 0.2)); }
     }
     const pillSig = pill ? `${pill.r.map((v) => v.toFixed(1))}|${pill.alpha.toFixed(3)}|${pill.heat}` : "";
     if (pillSig !== this.pill) {
@@ -542,47 +595,50 @@ export class PageArt {
     g.setTransform(this.scale, 0, 0, this.scale, -R[0], -R[1]);
     g.direction = "rtl"; g.textAlign = "right"; g.textBaseline = "alphabetic";
     const inside = (r: Rect) => r[0] < d[0] + d[2] && r[0] + r[2] > d[0] && r[1] < d[1] + d[3] && r[1] + r[3] > d[1];
-    // Words whose ink can reach into the region (marks stack high above Arabic letters), redrawn clipped to it.
     const touching = [...looks].filter(([w]) => inside(margin(box(w, 0.2), f * 0.5)));
     for (const [w, look] of touching) {
       if (look.marker > 0.002) {
         const [x, y, bw, bh] = box(w, 0.2, 0.62, 0.42);
-        g.fillStyle = `rgba(28, 42, 210, ${look.marker})`;
+        g.fillStyle = hexWithAlpha(accent, look.marker);
         g.beginPath(); g.roundRect(x, y, bw, bh, f * 0.14); g.fill();
       }
       if (look.hover) {
         const [x, y, bw, bh] = box(w);
-        g.fillStyle = "rgba(28, 42, 210, 0.08)"; g.beginPath(); g.roundRect(x, y, bw, bh, f * 0.3); g.fill();
+        g.fillStyle = hexWithAlpha(accent, night ? 0.16 : 0.08); g.beginPath(); g.roundRect(x, y, bw, bh, f * 0.3); g.fill();
       }
     }
     if (pill) {
       g.save();
       g.globalAlpha = pill.alpha;
-      g.shadowColor = pill.heat ? "rgba(201, 86, 10, 0.45)" : "rgba(28, 42, 210, 0.45)";
+      g.shadowColor = hexWithAlpha(pill.heat ? heat : accent, night ? 0.55 : 0.45);
       g.shadowBlur = f * 0.5 * this.scale; g.shadowOffsetY = f * 0.12 * this.scale;
-      g.fillStyle = pill.heat ? HEAT : COBALT;
+      g.fillStyle = pill.heat ? heat : accent;
       g.beginPath(); g.roundRect(...pill.r, f * 0.32); g.fill();
       g.restore();
     }
-    // The words: ink, cobalt once said, orange when worth a second look, paper on the cursor.
     g.font = `${f}px ${FONT}`;
     for (const [w, look] of touching) {
       g.fillStyle = look.ink;
       setWord(g, w);
+      if (look.saidUnder) {
+        g.strokeStyle = hexWithAlpha(accent, 0.42); g.lineWidth = f * 0.04;
+        g.beginPath();
+        g.moveTo(w.x0, w.y + f * 0.46);
+        g.lineTo(w.x1, w.y + f * 0.46);
+        g.stroke();
+      }
       if (l.marks.has(w.k) && w.k !== l.current) {
-        // A wavy rule under the word.
-        g.strokeStyle = "rgba(201, 86, 10, 0.75)"; g.lineWidth = f * 0.045;
+        g.strokeStyle = hexWithAlpha(heat, 0.85); g.lineWidth = f * 0.045;
         g.beginPath();
         for (let x = w.x0; x <= w.x1; x += f * 0.06) g.lineTo(x, w.y + f * 0.5 + Math.sin((x - w.x0) / (f * 0.09)) * f * 0.045);
         g.stroke();
       }
     }
-    // Under the pill the words are paper-coloured: as it glides, it reads like a lens moving along the line.
     if (pill) {
       g.save();
       g.globalAlpha = pill.alpha;
       g.beginPath(); g.roundRect(...pill.r, f * 0.32); g.clip();
-      g.fillStyle = PAPER;
+      g.fillStyle = pillInk;
       for (const [w] of touching) if (w.x1 > pill.r[0] && w.x0 < pill.r[0] + pill.r[2] && Math.abs(w.y - cur!.y) < f) setWord(g, w);
       g.restore();
     }

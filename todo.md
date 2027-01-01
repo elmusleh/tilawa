@@ -30,18 +30,8 @@ excluded by the user are not tracked as work.
 
 ### Reading-view follow-ups
 
-- [x] **Toggle "Worth a second look" visibility** — Add an On/Off control for the
-  "Worth a second look" section. It should be possible to keep it hidden during
-  full-screen reading at minimum, without losing the ability to turn it back on.
-  - Implemented bell icon button in mushaf-controls that toggles the summary paragraph
-    visibility. Default state is ON (visible). When toggled OFF, the summary section
-    (#summary element) is hidden via CSS display:none.
-- [x] **Move recitation actions into the reading toolbar** — Place Start recording
-  / Recite again in the center of the reading-view controls, so starting and
-  managing recitation is available in one convenient place.
-  - Added recitation group with Start (▶) and Stop (⏹) buttons in the center of
-    mushaf-controls toolbar. Wired to existing start()/stop() functions.
-  - Toolbar buttons dynamically update aria-pressed state based on listening mode.
+- [x] **Toggle "Worth a second look" visibility** — Fixed and moved into the Settings popover (`⚙`). Persisted in `localStorage` and enforced via `body.mushaf-hide-notes` so the review-notes section (`#notes-wrap`), summary (`#summary`), and summary pill stay hidden even as new notes arrive.
+- [x] **Move recitation actions into the reading toolbar** — Replaced the separate top-left dock with an animated, voice-reactive center record button right in the middle of the unified bottom ribbon (both regular reading and fullscreen).
 - [x] **Fix 7-line fullscreen text framing** — Fixed by ensuring `textOnly` flag is consistently passed to `computeFocusCamera` in both the main camera path (line ~1213) and the `refreshTextureScale()` function (line ~1088). Previously, the texture scale refresh was not using `textOnly`, causing the page to be rendered at full width. Now 7-line fullscreen mode properly crops page side margins and centers on the text block while preserving the full-clarity seven-line window. Verified with all 178 frontend tests passing and production build succeeds.
 
 ### Audio recognition stopping at chapter endings — Diagnostic findings

@@ -10,12 +10,14 @@ const {
   computeTextureScale,
   defaultLineIndex,
   FOCUS_MOTION_MODES,
-  focusTransitionFactor,
+  FocusMotionController,
   focusVisibleLines,
   findLineIndex,
   hasUpcomingSurah,
+  lineWordProgress,
   MAX_ZOOM,
   MIN_ZOOM,
+  normalizeFocusMotionMode,
   normalizeVisibleLines,
   stepVisibleLines,
   stepFocusMotionMode,
@@ -52,20 +54,63 @@ function makeLayout(page: number, opening = false): Layout {
 }
 
 describe("3-line focus band", () => {
-  test("offers quick, gentle and slow-scroll movement and honors reduced-motion preferences", () => {
-    expect(FOCUS_MOTION_MODES).toEqual(["quick", "gentle", "scroll"]);
-    expect(stepFocusMotionMode("quick")).toBe("gentle");
-    expect(stepFocusMotionMode("gentle")).toBe("scroll");
-    expect(stepFocusMotionMode("scroll")).toBe("quick");
+  test("offers distinct jump, glide, and flow movement styles and honors reduced-motion preferences", () => {
+    expect(FOCUS_MOTION_MODES).toEqual(["jump", "glide", "flow"]);
+    expect(stepFocusMotionMode("jump")).toBe("glide");
+    expect(stepFocusMotionMode("glide")).toBe("flow");
+    expect(stepFocusMotionMode("flow")).toBe("jump");
+    expect(normalizeFocusMotionMode("quick")).toBe("jump");
+    expect(normalizeFocusMotionMode("gentle")).toBe("glide");
+    expect(normalizeFocusMotionMode("scroll")).toBe("flow");
 
-    const quick = focusTransitionFactor(16, "quick", false);
-    const gentle = focusTransitionFactor(16, "gentle", false);
-    const scroll = focusTransitionFactor(16, "scroll", false);
-    expect(quick).toBeGreaterThan(gentle);
-    expect(gentle).toBeGreaterThan(scroll);
-    expect(focusTransitionFactor(360, "gentle", false)).toBeCloseTo(1 - Math.exp(-1), 5);
-    expect(focusTransitionFactor(16, "scroll", true)).toBe(1);
-    expect(focusTransitionFactor(-1, "scroll", false)).toBe(0);
+    const start = { top: 0.1, bot: 0.3, feather: 0.04, lineMid: 0.2, lineHalf: 0.025, ty: 100 };
+    const next = { top: 0.2, bot: 0.4, feather: 0.04, lineMid: 0.3, lineHalf: 0.025, ty: 0 };
+
+    // Jump: snaps immediately on line change.
+    const jumpCtrl = new FocusMotionController();
+    jumpCtrl.step(10, start, 16, "jump", false);
+    const jumpRes = jumpCtrl.step(10, next, 16, "jump", false);
+    expect(jumpRes.moving).toBe(false);
+    expect(jumpRes.state.ty).toBe(0);
+    expect(jumpRes.state.lineMid).toBe(0.3);
+
+    // Glide: smoothly slides with cubic ease-in-out over 520ms (halfway at 260ms, settled at 520ms).
+    const glideCtrl = new FocusMotionController();
+    glideCtrl.step(10, start, 16, "glide", false);
+    const glideMid = glideCtrl.step(10, next, 260, "glide", false);
+    expect(glideMid.moving).toBe(true);
+    expect(glideMid.state.ty).toBeCloseTo(50, 1);
+    const glideEnd = glideCtrl.step(10, next, 260, "glide", false);
+    expect(glideEnd.moving).toBe(false);
+    expect(glideEnd.state.ty).toBe(0);
+
+    // Flow: slower 1050ms slide on manual steps, and continuous gentle drift during recitation.
+    const flowCtrl = new FocusMotionController();
+    flowCtrl.step(10, start, 16, "flow", false);
+    const flowAt260 = flowCtrl.step(10, next, 260, "flow", false);
+    expect(flowAt260.moving).toBe(true);
+    expect(flowAt260.state.ty).toBeGreaterThan(glideMid.state.ty); // noticeably slower than Glide
+
+    // Reduced motion always snaps immediately even in Glide/Flow.
+    const reducedCtrl = new FocusMotionController();
+    reducedCtrl.step(10, start, 16, "glide", true);
+    const reducedRes = reducedCtrl.step(10, next, 16, "glide", true);
+    expect(reducedRes.moving).toBe(false);
+    expect(reducedRes.state.ty).toBe(0);
+  });
+
+  test("lineWordProgress and flowAdvance smoothly drift the focus band toward the next line", () => {
+    const lay = makeLayout(10);
+    expect(lineWordProgress(lay, 5, "2:6:0")).toBe(0);
+    expect(lineWordProgress(lay, 5, "2:6:1")).toBeCloseTo(0.5, 4);
+    expect(lineWordProgress(lay, 5, "2:6:2")).toBe(1);
+
+    const baseBand = computeFocusBand(lay, 5, 3, false, 0);
+    const driftedBand = computeFocusBand(lay, 5, 3, false, 1);
+    const nextLineBand = computeFocusBand(lay, 6, 3, false, 0);
+    expect(driftedBand.top).toBeGreaterThan(baseBand.top);
+    expect(driftedBand.top).toBeLessThan(nextLineBand.top);
+    expect(driftedBand.bot).toBeGreaterThan(baseBand.bot);
   });
 
   test("frames strictly 1 line before, the current line, and 1 line after on a 15-line page", () => {
@@ -294,7 +339,7 @@ describe("focus camera and user zoom", () => {
     expect(normalizeVisibleLines(99)).toBe(7);
   });
 
-  test("tracks active word right-to-left when user zooms past full-line width", () => {
+  test("keeps zoom anchored to the page center instead of chasing the spoken word, while preserving manual drag", () => {
     const lay = makeLayout(10);
     const band = computeFocusBand(lay, 5);
     const pw = 380;
@@ -306,7 +351,15 @@ describe("focus camera and user zoom", () => {
     const camLeft = computeFocusCamera({ W: 1440, H: 650, pw, ph, side: "r", band, userZoom: 2.0, word: leftWord });
 
     expect(camRight.maxPanX).toBeGreaterThan(50);
-    expect(camRight.tx).toBeGreaterThan(camLeft.tx);
+    // Both stay centered on the page — never jumping deep into the end of the line.
+    expect(camRight.tx).toBeCloseTo(pw / 2, 4);
+    expect(camLeft.tx).toBeCloseTo(pw / 2, 4);
+
+    // Manual horizontal drag is respected and clamped within [-maxPanX, +maxPanX].
+    const panned = computeFocusCamera({ W: 1440, H: 650, pw, ph, side: "r", band, userZoom: 2.0, manualPanX: 30 });
+    expect(panned.tx).toBeCloseTo(pw / 2 + 30, 4);
+    const clamped = computeFocusCamera({ W: 1440, H: 650, pw, ph, side: "r", band, userZoom: 2.0, manualPanX: 9999 });
+    expect(clamped.tx).toBeCloseTo(pw / 2 + clamped.maxPanX, 4);
   });
 
   test("stepZoomLevel moves cleanly through discrete stops and clamps at bounds", () => {

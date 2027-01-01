@@ -1,6 +1,48 @@
 ### Post-Implementation Suggestions
 
-1. **Quick Surah / Page Jump inside Presentation Mode** — Priority 84% (High value) [Professionalism]
+1. **Keyboard shortcut for Settings (`S`) and Record (`Space`)** — Priority 80% (High value) [Professionalism]
+   - **What:** Let readers press `Space` to start or stop reciting and `S` to open or close the Settings popover without reaching for the mouse.
+   - **Why:** Makes hands-free and fullscreen reading sessions much faster and keeps the focus on the Quran text.
+   - **How:** Add `Space` and `S` cases to the global `keydown` handler in `web/frontend/src/mushaf.ts` (ignoring key presses while typing inside inputs or buttons) and list them in the Settings shortcut footer.
+   - **Status:** ⏳ Unimplemented
+   - **Reason Deferred:** Kept keyboard changes minimal to avoid conflicts with browser scrolling; easy to add if desired.
+
+2. **Save and export custom Night themes** — Priority 72% (High value) [Professionalism]
+   - **What:** Let readers save their own custom color combinations as named presets alongside Black & White and Blue Night.
+   - **Why:** Readers who switch between evening lighting and dark rooms won't have to re-pick their favorite colors each time.
+   - **How:** Store an array of custom `{ name, bg, text, accent }` presets in `localStorage` inside `src/mushaf/theme.ts` and render them in the Settings preset grid with a delete button.
+   - **Status:** ⏳ Unimplemented
+   - **Reason Deferred:** Four curated presets plus live color pickers cover most needs first.
+
+3. **Automated Playwright visual regression suite for Day/Night & Ribbon** — Priority 78% (High value) [Best practices]
+   - **What:** Turn the headless browser check into a permanent Playwright test covering Day/Night themes, Focus dropdown, Settings popover, Worth-a-second-look toggle, and mobile RTL ribbon fit.
+   - **Why:** Catches layout clipping, contrast regressions, or broken toggles automatically before any future change ships.
+   - **How:** Add a dedicated spec under `web/frontend/e2e/ribbon.spec.ts` that runs against `vite preview` without needing model weights.
+   - **Status:** ⏳ Unimplemented
+   - **Reason Deferred:** Verified manually with headless Chromium this session; adding a permanent CI spec is a clean follow-up.
+
+4. **Strict validation and CSP-safe handling for stored theme colors** — Priority 68% (Nice to have) [Security]
+   - **What:** Guard all CSS custom property updates and `localStorage` reads with strict allowlists and avoid inline `style=""` attributes on preset swatches.
+   - **Why:** Tightens defense-in-depth so a strict Content Security Policy (`style-src 'self'`) works without needing `'unsafe-inline'`.
+   - **How:** Apply preset swatch colors via `.style.setProperty(...)` after DOM creation in `src/mushaf/ribbon.ts` instead of inline `style="..."` template strings.
+   - **Status:** ⏳ Unimplemented
+   - **Reason Deferred:** Hex values are already validated by `HEX_RE`; removing inline style attributes is a clean CSP hardening pass.
+
+5. **Smooth Flow speed slider in Settings** — Priority 62% (Nice to have) [Professionalism]
+   - **What:** Add a gentle Slow / Medium / Fast pacing slider under the `Flow` movement style so readers can match their personal recitation speed.
+   - **Why:** Different reciters read at very different paces (hadr vs tahqiq), and matching the drift speed keeps the eyes effortlessly centered.
+   - **How:** Expose a multiplier (`0.6×`, `1.0×`, `1.4×`) on `FLOW_DRIFT_TAU_MS` in `src/mushaf/focus.ts` and persist it alongside `PREF_FOCUS_MOTION`.
+   - **Status:** ⏳ Unimplemented
+   - **Reason Deferred:** Default `Flow` timing works smoothly for typical recitation; fine-tuning can be added after real-world use.
+
+6. **ARIA live announcements for Settings changes** — Priority 58% (Nice to have) [Best practices]
+   - **What:** Announce theme switches, zoom percentage changes, and movement-style changes to screen readers via a polite live region.
+   - **Why:** Ensures non-visual and low-vision users get immediate feedback when pressing keyboard shortcuts like `+`, `-`, `L`, or `F`.
+   - **How:** Add a visually-hidden `aria-live="polite"` element in `ReadingRibbon` and write a short localized status string on preference updates.
+   - **Status:** ⏳ Unimplemented
+   - **Reason Deferred:** All controls already have accessible labels and `aria-pressed` states; live announcements are an extra accessibility polish.
+
+7. **Quick Surah / Page Jump inside Presentation Mode** — Priority 84% (High value) [Professionalism]
    - **What:** Add a compact Surah / Ayah / Page jumper right in the presentation toolbar so you can jump straight to any place in the Quran without exiting full screen.
    - **Why:** Currently, jumping to a distant surah in presentation mode requires either reciting from memory or exiting full screen to use the passage picker below.
    - **How:** Add a lightweight modal popover triggered from a button in `.mushaf-controls` (or shortcut `G`) that reads the loaded surah metadata and calls `mushaf.lock(mushaf.index(surah, ayah))`.
@@ -40,24 +82,12 @@
    - **Why:** Zooming out currently leaves black empty space because the band stays fixed at 3 lines.
    - **How:** In the focus render block, if `focusZoom < 0.95` and the user has not picked a line count manually, derive `visibleLines` from `focusZoom` (e.g. `Math.ceil(3 / focusZoom)`) snapped to `VISIBLE_LINE_OPTIONS`.
 
-7. **Indicate automatic opening context** — Priority 55% (Nice to have) [Professionalism]
-   - **What:** Show a small temporary label when focus expands automatically to five lines.
-   - **Why:** Readers can tell why the text briefly became smaller without changing their saved line-count choice.
-   - **How:** Add a short-lived, localized hint beside the line-count control when the effective window differs from the selected preference.
-   - **Status:** ⏳ Unimplemented
-   - **Reason Deferred:** The accessible control label already describes the automatic expansion; a visible hint can be added if readers find the change surprising.
-
 8. **Respect reduced-motion settings for page turns** — Priority 52% (Nice to have) [Best practices]
    - **What:** Reduce or disable page-turn animations when the device requests reduced motion.
    - **Why:** This makes long reading sessions more comfortable for people sensitive to motion.
    - **How:** Read `prefers-reduced-motion` in the view layer and use shorter or immediate transitions while keeping the same final page and focus positions.
    - **Status:** ⏳ Unimplemented
    - **Reason Deferred:** Focus line movement now follows reduced-motion preferences; page-turn animation remains a separate behavior.
-
-9. **Offer a keyboard-shortcut reference** — Priority 48% (Nice to have) [Best practices]
-   - **What:** Add a compact, localized help panel listing the reading controls and their keyboard shortcuts.
-   - **Why:** Readers can discover navigation and zoom controls without needing to remember undocumented keys.
-   - **How:** Add a help button that opens a dialog with the existing shortcuts and closes with Escape.
    - **Status:** ⏳ Unimplemented
    - **Reason Deferred:** It is a separate discoverability improvement and does not affect the focus-window behavior.
 

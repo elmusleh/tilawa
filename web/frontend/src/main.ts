@@ -50,6 +50,13 @@ if (params.get("hero") !== "field") {
     m.onUser = () => {
       if (document.body.dataset.view === "idle") ex.pause();
     };
+    m.onReciteToggle = () => {
+      const currentView = (document.body.dataset.view as View | undefined) ?? "idle";
+      if (currentView === "listening") void stop();
+      else if (currentView === "loading") loadAbort?.abort();
+      else if (currentView === "load-error" || currentView === "mic-error") void start(retryPassage);
+      else void start();
+    };
     syncStage((document.body.dataset.view as View | undefined) ?? "idle");
   }, (e) => {
     // No WebGL2: the field instead.
@@ -69,6 +76,10 @@ function showField() {
 
 function syncStage(view: View) {
   mushaf?.reading(view === "listening");
+  mushaf?.setRecitationState({
+    view,
+    summary: view === "stopped" ? ($("summary").textContent ?? "") : "",
+  });
   if (view === "idle") return example?.start();
   example?.stop();
   if (view === "loading") field?.progress(0);
@@ -131,6 +142,7 @@ function loadTilawa(): Promise<Tilawa> {
         const pct = Math.floor(overall * 100);
         $("progress").style.setProperty("--progress", String(overall));
         field?.progress(overall);
+        mushaf?.setRecitationState({ view: "loading", progress: overall });
         $("progress-track").setAttribute("aria-valuenow", String(pct));
         $("progress-label").textContent = `${pct}%`;
         $("loading-detail").textContent = cached
@@ -641,9 +653,6 @@ $("btn-retry-load").addEventListener("click", () => void start(retryPassage));
 $("btn-retry-mic").addEventListener("click", () => void start(retryPassage));
 $("btn-stop").addEventListener("click", () => void stop());
 $("btn-cancel").addEventListener("click", () => loadAbort?.abort());
-// Toolbar recitation controls
-document.querySelector('[data-start-recite]')?.addEventListener("click", () => void start());
-document.querySelector('[data-stop-recite]')?.addEventListener("click", () => void stop());
 window.addEventListener("pagehide", () => void take?.mic?.stop());
 
 // ---------------------------------------------------------------------------------------------------------------

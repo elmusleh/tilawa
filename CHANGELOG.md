@@ -3,6 +3,15 @@
 ## Unreleased
 
 ### Added
+- **Unified reading ribbon, system theme & night palette, distinct movement styles, and page-anchored zoom (`web/frontend`)**:
+  - Replaced the scattered reading toolbar and separate Start/Stop dock with one centered floating ribbon featuring an animated, voice-reactive center record button (idle breathing halo, download progress ring, live voice-level pulse while listening, replay on stop).
+  - Moved the Arabic surah, page, and juz bar right above the center of the bottom ribbon.
+  - Added a Settings popover (`⚙`) grouping Keep screen awake, Worth a second look, Line movement (`Jump` / `Glide` / `Flow` with a live animated preview), Theme (`System` default / `Day` / `Night`), customizable Night palette (4 presets including Blue Night + Background/Text/Current-word color pickers with WCAG contrast checks), and keyboard shortcuts.
+  - Unified all toolbar controls onto a single monochrome stroke SVG icon set and merged the "3-line focus" and "3 lines" buttons into one `Focus ▾` dropdown (`3` / `5` / `7` lines with `+` indicator for automatic opening context).
+  - Fixed the "Worth a second look" toggle so turning it off reliably hides the review-notes list and summary even as new notes arrive (persisted in `localStorage`).
+  - Replaced the greyed-out CSS invert night filter with a native high-contrast night renderer in `page.ts` + `gl.ts` (crisp full-contrast text on every visible line, distinct glowing accent pill on the current word, subtle underline on recited words, and light parchment surroundings in Day mode).
+  - Anchored focus zoom to the page center instead of auto-panning to the spoken word, while preserving manual horizontal drag across line changes.
+  - Verified with 164 Vitest unit tests, TypeScript + Vite production build, and headless Chromium screenshots across Day, Night, Blue Night, Settings, Arabic, and mobile layouts.
 - **Reading-view follow-up requests (`todo.md`)**: Added requests for a visibility toggle for "Worth a second look" (hidden in fullscreen at minimum), moving Start recording / Recite again into the middle of the reading toolbar, and reproducing/fixing 7-line fullscreen framing that still shows extra page width. Committed as `ba387d2`.
 - **"Worth a second look" visibility toggle**: Implemented a bell icon button in the mushaf-controls toolbar that toggles the summary paragraph visibility during full-screen reading. Default state is ON (visible), allowing users to hide the "Worth a second look" section when desired.
 - **Recitation controls in reading toolbar**: Added a recitation segment to the center of mushaf-controls with Start (▶) and Stop (⏹) buttons for convenient access to recitation functions without leaving the reading view. Wired to existing start/stop functions.

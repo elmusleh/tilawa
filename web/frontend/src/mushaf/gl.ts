@@ -195,8 +195,8 @@ uniform sampler2D uFront, uBack, uDepth;
 uniform sampler2DShadow uShadow;
 uniform int uMode;
 uniform bool uShadows, uReceive;
-uniform float uMirror, uTexel, uRange, uWorldTexel, uAlpha, uFocusMix;
-uniform vec3 uL, uEye, uFocusBand;
+uniform float uMirror, uTexel, uRange, uWorldTexel, uAlpha, uFocusMix, uNightMode;
+uniform vec3 uL, uEye, uFocusBand, uPaperColor;
 uniform vec2 uCover, uFocusLine;
 out vec4 o;
 
@@ -259,12 +259,22 @@ void main() {
       alpha *= mix(1.0, topA * botA, uFocusMix);
       float distLine = abs(vUV.y - uFocusLine.x);
       float isCur = 1.0 - smoothstep(uFocusLine.y * 0.85, uFocusLine.y * 1.25, distLine);
-      vec3 paper = vec3(0.961, 0.929, 0.851);
-      vec3 focused = mix(mix(c, paper, 0.24), c, isCur);
-      // Gentle warm lift on the active line's parchment background so the eye snaps to it from a distance.
-      float isPaper = smoothstep(0.82, 0.90, dot(c, vec3(0.3333)));
-      focused = mix(focused, vec3(0.992, 0.976, 0.935), isCur * 0.35 * isPaper);
-      c = mix(c, focused, uFocusMix);
+      if (uNightMode > 0.5) {
+        // In night mode, keep ALL visible text inside the focus band at full contrast (never greyed out).
+        // Add only a subtle lift on the active line's dark background so the reading line is gently anchored.
+        float distFromBg = length(c - uPaperColor);
+        float isBg = 1.0 - smoothstep(0.04, 0.14, distFromBg);
+        vec3 lifted = min(uPaperColor + vec3(0.04), vec3(1.0));
+        vec3 focused = mix(c, lifted, isCur * 0.65 * isBg);
+        c = mix(c, focused, uFocusMix);
+      } else {
+        vec3 paper = uPaperColor;
+        vec3 focused = mix(mix(c, paper, 0.24), c, isCur);
+        // Gentle warm lift on the active line's parchment background so the eye snaps to it from a distance.
+        float isPaper = smoothstep(0.82, 0.90, dot(c, vec3(0.3333)));
+        focused = mix(focused, vec3(0.992, 0.976, 0.935), isCur * 0.35 * isPaper);
+        c = mix(c, focused, uFocusMix);
+      }
     }
     vec3 rgb = c * lit * ao + sheen;
     o = vec4(rgb * alpha, alpha);
@@ -356,7 +366,7 @@ export class BookGL {
     this.maxTextureSize = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)) || 4096;
     this.prog = this.program(VS, FS);
     this.depthProg = this.program(VS, FS_DEPTH);
-    for (const n of ["uVP", "uLight", "uFront", "uBack", "uDepth", "uShadow", "uShadows", "uReceive", "uMode", "uMirror", "uTexel", "uRange", "uWorldTexel", "uAlpha", "uFocusMix", "uFocusBand", "uFocusLine", "uL", "uEye", "uCover"]) this.u[n] = gl.getUniformLocation(this.prog, n);
+    for (const n of ["uVP", "uLight", "uFront", "uBack", "uDepth", "uShadow", "uShadows", "uReceive", "uMode", "uMirror", "uTexel", "uRange", "uWorldTexel", "uAlpha", "uFocusMix", "uNightMode", "uPaperColor", "uFocusBand", "uFocusLine", "uL", "uEye", "uCover"]) this.u[n] = gl.getUniformLocation(this.prog, n);
     for (const n of ["uVP", "uLight"]) this.du[n] = gl.getUniformLocation(this.depthProg, n);
     const idx: number[] = [];
     for (let j = 0; j < NY; j++)
@@ -480,7 +490,14 @@ export class BookGL {
     return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
   }
 
-  render(cam: Camera, sheets: SheetDraw[], TL: number, TR: number, focus?: FocusWindow) {
+  render(
+    cam: Camera,
+    sheets: SheetDraw[],
+    TL: number,
+    TR: number,
+    focus?: FocusWindow,
+    theme?: { night: boolean; paperRgb: [number, number, number] },
+  ) {
     const gl = this.gl, pw = this.pw, ph = this.ph;
     const margin = Math.max(6, pw * 0.018), cover = Math.max(4, pw * 0.012);
     const eye = this.camera(cam);
@@ -577,6 +594,9 @@ export class BookGL {
     const restAlpha = 1 - fMix;
     gl.uniform3f(this.u.uFocusBand, focus?.top ?? 0, focus?.bot ?? 1, focus?.feather ?? 0.05);
     gl.uniform2f(this.u.uFocusLine, focus?.lineMid ?? 0.5, focus?.lineHalf ?? 0.03);
+    gl.uniform1f(this.u.uNightMode, theme?.night ? 1 : 0);
+    const pr = theme?.paperRgb ?? [0.961, 0.929, 0.851];
+    gl.uniform3f(this.u.uPaperColor, pr[0], pr[1], pr[2]);
 
     if (restAlpha > 0.005) {
       gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
