@@ -9,11 +9,16 @@ const {
   computeFocusCamera,
   computeTextureScale,
   defaultLineIndex,
+  FOCUS_MOTION_MODES,
+  focusTransitionFactor,
+  focusVisibleLines,
   findLineIndex,
+  hasUpcomingSurah,
   MAX_ZOOM,
   MIN_ZOOM,
   normalizeVisibleLines,
   stepVisibleLines,
+  stepFocusMotionMode,
   stepZoomLevel,
   VISIBLE_LINE_OPTIONS,
 } = await import("../src/mushaf/focus");
@@ -47,6 +52,22 @@ function makeLayout(page: number, opening = false): Layout {
 }
 
 describe("3-line focus band", () => {
+  test("offers quick, gentle and slow-scroll movement and honors reduced-motion preferences", () => {
+    expect(FOCUS_MOTION_MODES).toEqual(["quick", "gentle", "scroll"]);
+    expect(stepFocusMotionMode("quick")).toBe("gentle");
+    expect(stepFocusMotionMode("gentle")).toBe("scroll");
+    expect(stepFocusMotionMode("scroll")).toBe("quick");
+
+    const quick = focusTransitionFactor(16, "quick", false);
+    const gentle = focusTransitionFactor(16, "gentle", false);
+    const scroll = focusTransitionFactor(16, "scroll", false);
+    expect(quick).toBeGreaterThan(gentle);
+    expect(gentle).toBeGreaterThan(scroll);
+    expect(focusTransitionFactor(360, "gentle", false)).toBeCloseTo(1 - Math.exp(-1), 5);
+    expect(focusTransitionFactor(16, "scroll", true)).toBe(1);
+    expect(focusTransitionFactor(-1, "scroll", false)).toBe(0);
+  });
+
   test("frames strictly 1 line before, the current line, and 1 line after on a 15-line page", () => {
     const lay = makeLayout(10);
     const band = computeFocusBand(lay, 6);
@@ -61,9 +82,11 @@ describe("3-line focus band", () => {
     expect(mid(6)).toBeLessThan(band.bot);
     expect(mid(7)).toBeLessThan(band.bot);
 
-    // Lines 4 and 8 (two lines away, including their descenders/ascenders) are completely faded out.
-    expect(mid(4) + band.pitch * 0.42).toBeLessThanOrEqual(band.top - band.feather + 1);
-    expect(mid(8) - band.pitch * 0.42).toBeGreaterThanOrEqual(band.bot + band.feather - 1);
+    // Lines 4 and 8 remain as the soft preview; lines 3 and 9 are fully faded out.
+    expect(mid(3) + band.pitch * 0.42).toBeLessThanOrEqual(band.top - band.feather + 1);
+    expect(mid(9) - band.pitch * 0.42).toBeGreaterThanOrEqual(band.bot + band.feather - 1);
+    // The wider feather leaves a small, soft preview of the neighboring lines.
+    expect(band.feather).toBeCloseTo(band.pitch * 0.78, 4);
   });
 
   test("handles first and last lines of a page cleanly without going out of bounds", () => {
@@ -134,6 +157,43 @@ describe("3-line focus band", () => {
     expect(defaultLineIndex(regular)).toBe(0);
   });
 
+  test("temporarily expands a 3-line preference at page and surah openings", () => {
+    const lay = makeLayout(10);
+    expect(focusVisibleLines(lay, 0, 3)).toBe(5);
+    expect(focusVisibleLines(lay, 1, 3)).toBe(5);
+    expect(focusVisibleLines(lay, 2, 3)).toBe(3);
+
+    lay.lines[6].kind = "sura";
+    lay.lines[7].kind = "basmala";
+    expect(focusVisibleLines(lay, 6, 3)).toBe(5);
+    expect(focusVisibleLines(lay, 7, 3)).toBe(5);
+    expect(focusVisibleLines(lay, 8, 3)).toBe(5);
+    expect(focusVisibleLines(lay, 9, 3)).toBe(5);
+    expect(focusVisibleLines(lay, 10, 3)).toBe(3);
+  });
+
+  test("does not override an explicit 5- or 7-line preference", () => {
+    const lay = makeLayout(10);
+    expect(focusVisibleLines(lay, 8, 5)).toBe(5);
+    expect(focusVisibleLines(lay, 8, 7)).toBe(7);
+  });
+
+  test("opens the focus window upward to show a surah starting below the current line", () => {
+    const lay = makeLayout(10);
+    lay.lines[8].kind = "sura";
+    lay.lines[9].kind = "basmala";
+    expect(hasUpcomingSurah(lay, 7)).toBe(true);
+    expect(focusVisibleLines(lay, 7, 3)).toBe(7);
+    const band = computeFocusBand(lay, 7, 7, true);
+    const mid = (i: number) => (lay.lines[i].span![0] + lay.lines[i].span![1]) / 2;
+    expect(mid(7)).toBeGreaterThan(band.top);
+    expect(mid(7)).toBeLessThan(mid(10));
+    expect(mid(8)).toBeGreaterThan(band.top);
+    expect(mid(10)).toBeLessThan(band.bot);
+    expect(hasUpcomingSurah(lay, 11)).toBe(false);
+    expect(focusVisibleLines(lay, 12, 3)).toBe(3);
+  });
+
   test("findLineIndex prioritizes current word, then locked ayah, then clamped fallback", () => {
     const lay = makeLayout(10);
     expect(findLineIndex(lay, "2:9:1", "2:3", 0)).toBe(8);
@@ -152,6 +212,7 @@ describe("focus camera and user zoom", () => {
 
     const at100 = computeFocusCamera({ W: 1440, H: 650, pw, ph, side: "r", band, userZoom: 1.0, word: null });
     expect(at100.zoom).toBeGreaterThan(3.5);
+    expect((1440 - 24) / at100.zoom).toBeCloseTo(pw, 0);
     expect(at100.tx).toBeCloseTo(pw / 2, 3);
     // Centers the current line vertically (line 7 is the exact middle of 0..14).
     expect(Math.abs(at100.ty)).toBeLessThan(1);
@@ -179,6 +240,32 @@ describe("focus camera and user zoom", () => {
     expect(topBand.bot - topBand.top).toBeGreaterThan(topBand.pitch * 2.8);
     expect(topCam.ty).toBeGreaterThan(150);
     expect(botCam.ty).toBeLessThan(-150);
+  });
+
+  test("pageScale leaves margins in regular 3-line mode and stays neutral in fullscreen", () => {
+    const lay = makeLayout(10);
+    const band = computeFocusBand(lay, 7);
+    const shared = { W: 1440, H: 650, pw: 380, ph: Math.round(380 / (PW / PH)), side: "r" as const, band, userZoom: 1, word: null };
+    const regular = computeFocusCamera({ ...shared, pageScale: 0.88 });
+    const fullscreen = computeFocusCamera({ ...shared, pageScale: 1 });
+    expect(regular.zoom).toBeCloseTo(fullscreen.zoom * 0.88, 5);
+    expect(1440 / regular.zoom).toBeGreaterThan(1440 / fullscreen.zoom);
+  });
+
+  test("text-only framing crops page margins and centers the text block in 7-line fullscreen", () => {
+    const lay = makeLayout(10);
+    const band = computeFocusBand(lay, 7, 7);
+    const shared = { W: 1440, H: 900, pw: 380, ph: Math.round(380 / (PW / PH)), side: "r" as const, band, userZoom: 1, word: null };
+    const fullPage = computeFocusCamera(shared);
+    const textOnly = computeFocusCamera({ ...shared, textOnly: true });
+
+    expect(textOnly.zoom).toBeGreaterThan(fullPage.zoom);
+    expect(textOnly.tx).toBeCloseTo(shared.pw / 2, 4);
+    expect((shared.W - 24) / textOnly.zoom).toBeLessThan(shared.pw);
+    expect(textOnly.ty).toBeCloseTo(fullPage.ty, 4);
+    const heightFitZoom = (shared.H - 56) / (shared.ph * (band.bot - band.top + band.pitch * 0.3) / PH);
+    // Add a small epsilon to account for floating-point precision issues
+    expect(textOnly.zoom).toBeLessThanOrEqual(heightFitZoom + 1e-7);
   });
 
   test("more lines fit the stage by zooming out proportionally while keeping full line width", () => {

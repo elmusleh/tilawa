@@ -86,17 +86,37 @@ body.hero-mushaf .switch input:checked::before { background: #121316; }
 .mushaf-controls button[data-awake][aria-pressed="true"] {
   background: rgb(242 237 226 / 0.16); color: #f5edd9;
 }
+.mushaf-controls button[data-night][aria-pressed="true"] { background: #e8e7e2; color: #101114; }
 .mushaf-controls button[data-awake][data-state="active"]::after {
   content: ""; width: 6px; height: 6px; border-radius: 50%; background: #7dd87d; flex: none;
 }
 .mushaf-zoom-val { min-width: 50px; padding-inline: 8px; font-variant-numeric: tabular-nums; opacity: 0.92; }
-.mushaf-lines-val { min-width: 66px; padding-inline: 10px; font-variant-numeric: tabular-nums; background: rgb(242 237 226 / 0.12); }
+.mushaf-lines-val, .mushaf-motion-val { min-width: 66px; padding-inline: 10px; font-variant-numeric: tabular-nums; background: rgb(242 237 226 / 0.12); }
+.mushaf-motion-val { min-width: 82px; }
 .mushaf-sep { width: 1px; height: 18px; background: rgb(252 251 247 / 0.18); flex: none; }
 .mushaf-controls[data-mode="book"] .mushaf-line-only { display: none; }
+
+/* A calm, always-visible Arabic reading location, above the focused page. */
+.mushaf-location {
+  position: absolute; top: 6px; left: 50%; transform: translateX(-50%); z-index: 4;
+  display: flex; align-items: center; justify-content: center; gap: clamp(10px, 2.4vw, 28px);
+  max-width: calc(100% - 24px); padding: 2px 14px;
+  color: #e8e4d9; font: 600 clamp(17px, 2.2vw, 24px)/1.35 "DigitalKhatt V2", serif;
+  direction: rtl; white-space: nowrap; border-radius: 12px;
+  background: rgb(12 13 16 / 0.52); text-shadow: 0 1px 5px rgb(0 0 0 / 0.8);
+}
+.mushaf-location[hidden] { display: none; }
+.mushaf-location-page { color: #fff; transition: color 0.18s, text-shadow 0.18s; }
+.mushaf-location-page[data-changing="true"] {
+  color: #83f0a2; text-shadow: 0 0 14px rgb(93 230 130 / 0.7);
+}
 
 /* In 3-line focus mode, give the reading stage full hero width even before starting a take, so lines stay huge. */
 body.hero-mushaf.mushaf-focus h1 { display: none; }
 body.hero-mushaf.mushaf-focus .stage { min-height: 62svh; }
+
+/* Invert only the transparent book canvas: the night palette keeps the matte stage and location cue unchanged. */
+.mushaf.mushaf-night-ink canvas { filter: grayscale(1) invert(1) brightness(0.78) contrast(1.14); }
 
 /* Wide screens: the words on the left, the mushaf as large as the hero allows on the right. */
 @media (min-width: 1100px) {
