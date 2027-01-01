@@ -33,14 +33,14 @@ FROM node:22-slim AS builder
 #    is mirrored under /app.
 WORKDIR /app/packages/tilawa-core
 COPY packages/tilawa-core/package.json packages/tilawa-core/package-lock.json ./
-RUN npm ci
+RUN npm install
 COPY packages/tilawa-core/ ./
 RUN npm run build
 
 # 2. The frontend (demo + /help) against it, then the server bundle.
 WORKDIR /app/web/frontend
 COPY web/frontend/package.json web/frontend/package-lock.json ./
-RUN npm ci
+RUN npm install
 COPY web/frontend/ ./
 # The server bundles the root README into /llms-full.txt.
 COPY README.md /app/README.md
