@@ -48,9 +48,9 @@ RUN npm run build && npm run build:server
 
 # 3. The immutable /v1/, /v2/ and /v3/ trees (models, reference, onnxruntime-web runtime for the locked version,
 #    manifest.json). After `vite build`, which empties dist/.
-ARG TILAWA_ASSETS_URL=https://github.com/yazinsai/tilawa/releases/download/models-v1/{id}-{version}.onnx
+ARG TILAWA_ASSETS_URL=none
 ARG TILAWA_ASSETS_V2_URL=none
-ARG TILAWA_ASSETS_V3_URL=https://github.com/yazinsai/tilawa/releases/download/models-v3/{id}-{version}.onnx
+ARG TILAWA_ASSETS_V3_URL=none
 RUN for pair in "v1 $TILAWA_ASSETS_URL" "v2 $TILAWA_ASSETS_V2_URL" "v3 $TILAWA_ASSETS_V3_URL"; do \
       set -- $pair; \
       if [ -z "$2" ]; then \
