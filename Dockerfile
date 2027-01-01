@@ -1,30 +1,13 @@
-# tilawa.dev: the demo (/), /help, the server, and the immutable /v3/ (SDK 2.2+, the demo's), /v2/ (SDK 2.0-2.1)
-# and /v1/ (SDK 1.0) assets.
+# tilawa.dev: the demo (/), /help, the server, and the immutable /v3/ asset tree (the v6 models,
+# reference and onnxruntime-web runtime, mirrored from the live tilawa.dev /v6/ tree).
 #
-#   docker build --build-arg TILAWA_ASSETS_URL=<v1> --build-arg TILAWA_ASSETS_V2_URL=<v2> --build-arg TILAWA_ASSETS_V3_URL=<v3> -t tilawa-web .
+#   docker build -t tilawa-web .
 #   docker run -p 5000:5000 -v tilawa-storage:/app/storage tilawa-web
 #
-# TILAWA_ASSETS_V3_URL is where web/frontend/scripts/prepare-assets.mjs --set v3 downloads the v3 models. Default: the
-# immutable GitHub release models-v3 ({id}/{version} per tier: tilawa-v3-full-c16-l256-int8 1,
-# tilawa-v3-lite-c16-l256-int8 1). It takes the same forms as TILAWA_ASSETS_URL below, and "none" skips /v3/
-# (mount it and set ASSETS_V3_DIR).
-#
-# The v2 models were retired on 20 December 2026, so /v2/ is empty by default.
-# TILAWA_ASSETS_V2_URL is where web/frontend/scripts/prepare-assets.mjs --set v2 downloads the v2 models (and v2's
-# immutable ref-v3.json). Default: the immutable GitHub release models-v2 ({id}/{version} per tier:
-# tilawa-v2-full-c16-l128-int8 1, tilawa-v2-lite-c16-l128-int8 1). "none" skips /v2/ (mount it and set ASSETS_V2_DIR).
-#
-# TILAWA_ASSETS_URL is where web/frontend/scripts/prepare-assets.mjs --set v1 downloads the 1.0 models:
-#   - Default: the immutable GitHub release models-v1, i.e.
-#       https://github.com/yazinsai/tilawa/releases/download/models-v1/{id}-{version}.onnx
-#     ({id}/{version} are filled in per registry tier: spliced-clean 1-int8, spliced-clean-lite 1-int8).
-#   - Or any mirror of the /v1/ layout, e.g. the live https://tilawa.dev/v1/ or a local
-#       (cd web/frontend && npm run build && npm run assets:v1 -- --models-dir <exports>
-#        && python3 -m http.server 8000 -d dist/v1)
-#     with --build-arg TILAWA_ASSETS_URL=http://host.docker.internal:8000/
-#   - Or "none": the image then has no models. Mount a prepared tree and point ASSETS_V1_DIR at it, e.g.
-#       docker run -v $PWD/web/frontend/dist/v1:/srv/v1:ro -e ASSETS_V1_DIR=/srv/v1 ...
-# Every model is checked against the sha256 in packages/tilawa-core's registry; a mismatch fails the build.
+# TILAWA_ASSETS_V3_URL is the tree to mirror into /v3/. Default: the live https://tilawa.dev/v6/.
+# It must serve manifest.json (schema 1) listing every file with its bytes and sha256. The models are
+# the v6 stream model and its acoustic verifier, per @tilawa/core 3.x's registry; the repo's old
+# prepare-assets.mjs (models-v1/v2/v3 registries, GitHub release downloads) is retired with @tilawa/core 2.x.
 
 # Stage 1: build
 FROM node:22-slim AS builder
@@ -46,21 +29,12 @@ COPY web/frontend/ ./
 COPY README.md /app/README.md
 RUN npm run build && npm run build:server
 
-# 3. The immutable /v1/, /v2/ and /v3/ trees (models, reference, onnxruntime-web runtime for the locked version,
-#    manifest.json). After `vite build`, which empties dist/.
-ARG TILAWA_ASSETS_URL=none
-ARG TILAWA_ASSETS_V2_URL=none
-ARG TILAWA_ASSETS_V3_URL=none
-RUN for pair in "v1 $TILAWA_ASSETS_URL" "v2 $TILAWA_ASSETS_V2_URL" "v3 $TILAWA_ASSETS_V3_URL"; do \
-      set -- $pair; \
-      if [ -z "$2" ]; then \
-        echo "Set the $1 assets URL build arg (or =none to mount the assets at runtime)" >&2; exit 1; \
-      elif [ "$2" = "none" ]; then \
-        echo "$1 assets URL is none: no /$1 assets in the image"; \
-      else \
-        node scripts/prepare-assets.mjs --set "$1" --models-url "$2" || exit 1; \
-      fi; \
-    done
+# 3. The immutable /v3/ asset tree: the v6 models, reference and onnxruntime-web runtime, mirrored from
+#    the live tilawa.dev /v6/ tree and checked against its manifest's bytes and sha256. The repo's old
+#    prepare-assets.mjs built this from the SDK's models-v1/v2/v3.json registries, which @tilawa/core 3.x
+#    no longer ships, so the tree is mirrored instead. Override with --build-arg to mirror from your own host.
+ARG TILAWA_ASSETS_V3_URL=https://tilawa.dev/v6/
+RUN node scripts/fetch-assets.mjs --mirror "$TILAWA_ASSETS_V3_URL" --out dist/v3
 
 # 4. Production dependencies only, for the runtime stage.
 RUN npm prune --omit=dev && rm -rf node_modules/.cache
