@@ -28,13 +28,6 @@
    - **Status:** ⏳ Unimplemented
    - **Reason Deferred:** Hex values are already validated by `HEX_RE`; removing inline style attributes is a clean CSP hardening pass.
 
-5. **Smooth Flow speed slider in Settings** — Priority 62% (Nice to have) [Professionalism]
-   - **What:** Add a gentle Slow / Medium / Fast pacing slider under the `Flow` movement style so readers can match their personal recitation speed.
-   - **Why:** Different reciters read at very different paces (hadr vs tahqiq), and matching the drift speed keeps the eyes effortlessly centered.
-   - **How:** Expose a multiplier (`0.6×`, `1.0×`, `1.4×`) on `FLOW_DRIFT_TAU_MS` in `src/mushaf/focus.ts` and persist it alongside `PREF_FOCUS_MOTION`.
-   - **Status:** ⏳ Unimplemented
-   - **Reason Deferred:** Default `Flow` timing works smoothly for typical recitation; fine-tuning can be added after real-world use.
-
 6. **ARIA live announcements for Settings changes** — Priority 58% (Nice to have) [Best practices]
    - **What:** Announce theme switches, zoom percentage changes, and movement-style changes to screen readers via a polite live region.
    - **Why:** Ensures non-visual and low-vision users get immediate feedback when pressing keyboard shortcuts like `+`, `-`, `L`, or `F`.

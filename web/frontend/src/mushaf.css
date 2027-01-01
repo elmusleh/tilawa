@@ -421,18 +421,30 @@ html[dir="rtl"] .mushaf-toggle input:checked + .mushaf-toggle-track::after { tra
   background: var(--ribbon-text); opacity: 0.72;
 }
 .mushaf-motion-track span:nth-child(even) { width: 82%; margin-inline-start: auto; }
-.mushaf-motion-preview[data-motion-preview="gentle"] .mushaf-motion-track {
-  animation: mushaf-prev-gentle 3.4s ease-in-out infinite;
+.mushaf-speed-row { display: flex; flex-direction: column; gap: 5px; margin-top: 2px; }
+.mushaf-speed-row[hidden] { display: none; }
+.mushaf-motion-preview[data-motion-preview="soft"] .mushaf-motion-track {
+  animation: mushaf-prev-soft var(--prev-dur, 4.4s) linear infinite;
 }
+.mushaf-motion-preview[data-motion-preview="gentle"] .mushaf-motion-track {
+  animation: mushaf-prev-gentle var(--prev-dur, 3.6s) cubic-bezier(0.45, 0, 0.2, 1) infinite;
+}
+.mushaf-motion-preview[data-motion-speed="slow"] { --prev-dur: 5.8s; }
+.mushaf-motion-preview[data-motion-speed="medium"] { --prev-dur: 4.0s; }
+.mushaf-motion-preview[data-motion-speed="fast"] { --prev-dur: 2.6s; }
 .mushaf-motion-preview[data-motion-preview="still"] .mushaf-motion-track {
   transform: translateY(-2px);
 }
 .mushaf-motion-preview[data-motion-preview="still"] .mushaf-motion-window {
   animation: mushaf-prev-still-hl 2.8s steps(1, end) infinite;
 }
+@keyframes mushaf-prev-soft {
+  0% { transform: translateY(7px); }
+  100% { transform: translateY(-19px); }
+}
 @keyframes mushaf-prev-gentle {
-  0%, 15% { transform: translateY(5px); }
-  50%, 65% { transform: translateY(-11px); }
+  0%, 18% { transform: translateY(5px); }
+  52%, 68% { transform: translateY(-11px); }
   100% { transform: translateY(5px); }
 }
 @keyframes mushaf-prev-still-hl {

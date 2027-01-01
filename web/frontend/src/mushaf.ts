@@ -25,14 +25,18 @@ import {
   focusVisibleLines,
   findLineIndex,
   hasUpcomingSurah,
+  lineWordProgress,
   MAX_ZOOM,
   MIN_ZOOM,
   normalizeFocusMotionMode,
+  normalizeScrollSpeed,
   normalizeVisibleLines,
   pageStackStepUv,
+  SoftScrollPacer,
   stepVisibleLines,
   stepZoomLevel,
   type FocusMotionMode,
+  type ScrollSpeed,
   type ViewMode,
   type VisibleLines,
 } from "./mushaf/focus";
@@ -332,8 +336,12 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
   const PREF_CROP = "tilawa:mushaf-crop-borders";
   const PREF_STAY_NEAR = "tilawa:mushaf-stay-near";
   const PREF_FOCUS_MOTION = "tilawa:mushaf-focus-motion";
+  const PREF_SCROLL_SPEED = "tilawa:mushaf-scroll-speed";
   const loadFocusMotion = (): FocusMotionMode => {
-    try { return normalizeFocusMotionMode(localStorage.getItem(PREF_FOCUS_MOTION)); } catch { return "gentle"; }
+    try { return normalizeFocusMotionMode(localStorage.getItem(PREF_FOCUS_MOTION)); } catch { return "soft"; }
+  };
+  const loadScrollSpeed = (): ScrollSpeed => {
+    try { return normalizeScrollSpeed(localStorage.getItem(PREF_SCROLL_SPEED)); } catch { return "medium"; }
   };
   const loadLines = (): VisibleLines => {
     try { return normalizeVisibleLines(Number(localStorage.getItem(PREF_LINES)) || 3); } catch { return 3; }
@@ -372,6 +380,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
   let focusLines: VisibleLines = loadLines();
   let effectiveLines: VisibleLines = focusLines;
   let focusMotion: FocusMotionMode = loadFocusMotion();
+  let scrollSpeed: ScrollSpeed = loadScrollSpeed();
   let bookZoom = 1;
   let keepAwake = loadAwake();
   let worthVisible = loadWorth();
@@ -391,6 +400,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
   let lastMaxPanX = 0;
   let focusMix = viewMode === "focus" ? 1 : 0;
   const focusMotionCtrl = new FocusMotionController();
+  const softPacer = new SoftScrollPacer();
   let lastFocusState = { top: 0.1, bot: 0.3, feather: 0.025, lineMid: 0.2, lineHalf: 0.026, ty: 0 };
 
   /** On a phone, reading in close: the text block (776 of the page's 1000 wide) fills the screen's width. */
@@ -444,6 +454,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
     onZoomReset: () => { manualPanX = 0; setZoom(1); },
     onLineStep: (dir) => stepLine(dir),
     onMotion: (m) => setFocusMotion(m),
+    onScrollSpeed: (sp) => setScrollSpeed(sp),
     onKeepAwake: (on) => setKeepAwake(on),
     onWorthVisible: (on) => setWorthVisible(on),
     onCropBorders: (on) => setCropBorders(on),
@@ -621,6 +632,7 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
       focusLines,
       effectiveLines,
       focusMotion,
+      scrollSpeed,
       zoom: activeZoom(),
       presenting,
       keepAwake,
@@ -651,7 +663,16 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
   function setFocusMotion(next: FocusMotionMode) {
     if (next === focusMotion) return;
     focusMotion = next;
+    if (next !== "soft") softPacer.reset();
     try { localStorage.setItem(PREF_FOCUS_MOTION, focusMotion); } catch {}
+    syncControls();
+    wake();
+  }
+
+  function setScrollSpeed(next: ScrollSpeed) {
+    if (next === scrollSpeed) return;
+    scrollSpeed = next;
+    try { localStorage.setItem(PREF_SCROLL_SPEED, scrollSpeed); } catch {}
     syncControls();
     wake();
   }
@@ -1206,7 +1227,11 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
         syncControls();
       }
       const continuousPages = !(lay?.opening ?? false);
-      const band = computeFocusBand(lay, lineIdx, visibleLines, hasUpcomingSurah(lay, lineIdx), continuousPages);
+      const softActive = focusMotion === "soft" && !manualOverride && !!wordOnPage;
+      const rawWordProg = softActive ? lineWordProgress(lay, lineIdx, wordOnPage.k) : 0;
+      const softProgress = softPacer.step(p, lineIdx, rawWordProg, dt, softActive);
+      if (softActive && Math.abs(softProgress - rawWordProg) > 0.002) busy = true;
+      const band = computeFocusBand(lay, lineIdx, visibleLines, hasUpcomingSurah(lay, lineIdx), continuousPages, softProgress);
       syncLocation(p, lay, lineIdx);
       const fc = computeFocusCamera({
         W,
@@ -1240,6 +1265,8 @@ export async function createMushaf(stage: HTMLElement): Promise<Mushaf> {
         dt,
         focusMotion,
         reduced,
+        scrollSpeed,
+        ph,
       );
       lastFocusState = stepped.state;
       ty = stepped.state.ty;

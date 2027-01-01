@@ -10,8 +10,10 @@ import {
   FOCUS_MOTION_MODES,
   MAX_ZOOM,
   MIN_ZOOM,
+  SCROLL_SPEEDS,
   VISIBLE_LINE_OPTIONS,
   type FocusMotionMode,
+  type ScrollSpeed,
   type ViewMode,
   type VisibleLines,
 } from "./focus";
@@ -70,6 +72,7 @@ export interface RibbonSyncState {
   focusLines: VisibleLines;
   effectiveLines: VisibleLines;
   focusMotion: FocusMotionMode;
+  scrollSpeed: ScrollSpeed;
   zoom: number;
   presenting: boolean;
   keepAwake: boolean;
@@ -91,6 +94,7 @@ export interface RibbonCallbacks {
   onZoomReset(): void;
   onLineStep(dir: 1 | -1): void;
   onMotion(mode: FocusMotionMode): void;
+  onScrollSpeed(speed: ScrollSpeed): void;
   onKeepAwake(on: boolean): void;
   onWorthVisible(on: boolean): void;
   onCropBorders(on: boolean): void;
@@ -143,6 +147,8 @@ export class ReadingRibbon {
   private readonly swCrop: HTMLInputElement;
   private readonly swStayNear: HTMLInputElement;
   private readonly motionBtns: Map<FocusMotionMode, HTMLButtonElement>;
+  private readonly speedRow: HTMLDivElement;
+  private readonly speedBtns: Map<ScrollSpeed, HTMLButtonElement>;
   private readonly motionPreview: HTMLDivElement;
   private readonly motionDesc: HTMLElement;
   private readonly themeBtns: Map<ThemeMode, HTMLButtonElement>;
@@ -269,11 +275,20 @@ export class ReadingRibbon {
 
         <div class="mushaf-settings-block">
           <span class="mushaf-settings-sub">${t("Line movement", "حركة الانتقال بين الأسطر")}</span>
-          <div class="mushaf-seg-bar mushaf-seg-two" role="group" aria-label="${t("Movement style", "أسلوب الحركة")}">
-            <button type="button" data-motion-opt="gentle">${t("Gentle scroll", "تمرير ناعم")}</button>
-            <button type="button" data-motion-opt="still">${t("Still (no scroll)", "ثابت بلا تمرير")}</button>
+          <div class="mushaf-seg-bar" role="group" aria-label="${t("Movement style", "أسلوب الحركة")}">
+            <button type="button" data-motion-opt="soft">${t("Soft scroll", "تمرير ناعم")}</button>
+            <button type="button" data-motion-opt="gentle">${t("Gentle", "هادئ")}</button>
+            <button type="button" data-motion-opt="still">${t("Still", "ثابت")}</button>
           </div>
-          <div class="mushaf-motion-preview" data-motion-preview="gentle" aria-hidden="true">
+          <div class="mushaf-speed-row" data-speed-row>
+            <span class="mushaf-settings-sub">${t("Scroll speed", "سرعة التمرير")}</span>
+            <div class="mushaf-seg-bar" role="group" aria-label="${t("Scroll speed", "سرعة التمرير")}">
+              <button type="button" data-speed-opt="slow">${t("Slow", "بطيء")}</button>
+              <button type="button" data-speed-opt="medium">${t("Medium", "متوسط")}</button>
+              <button type="button" data-speed-opt="fast">${t("Fast", "سريع")}</button>
+            </div>
+          </div>
+          <div class="mushaf-motion-preview" data-motion-preview="soft" data-motion-speed="medium" aria-hidden="true">
             <div class="mushaf-motion-track">
               <span></span><span></span><span></span><span></span><span></span>
             </div>
@@ -417,6 +432,10 @@ export class ReadingRibbon {
     this.motionBtns = new Map(
       FOCUS_MOTION_MODES.map((m) => [m, this.settings.querySelector<HTMLButtonElement>(`[data-motion-opt="${m}"]`)!]),
     );
+    this.speedRow = this.settings.querySelector<HTMLDivElement>("[data-speed-row]")!;
+    this.speedBtns = new Map(
+      SCROLL_SPEEDS.map((s) => [s, this.settings.querySelector<HTMLButtonElement>(`[data-speed-opt="${s}"]`)!]),
+    );
     this.themeBtns = new Map(
       (["system", "day", "night"] as const).map((m) => [m, this.settings.querySelector<HTMLButtonElement>(`[data-theme-opt="${m}"]`)!]),
     );
@@ -476,6 +495,8 @@ export class ReadingRibbon {
         this.setSettingsOpen(false);
       } else if (btn.dataset.motionOpt) {
         this.cb.onMotion(btn.dataset.motionOpt as FocusMotionMode);
+      } else if (btn.dataset.speedOpt) {
+        this.cb.onScrollSpeed(btn.dataset.speedOpt as ScrollSpeed);
       } else if (btn.dataset.themeOpt) {
         this.cb.onThemeMode(btn.dataset.themeOpt as ThemeMode);
       } else if (btn.dataset.preset) {
@@ -601,15 +622,22 @@ export class ReadingRibbon {
     this.swStayNear.checked = s.stayNearPage;
     this.syncSummaryPill();
 
-    // Settings: movement style
+    // Settings: movement style & speed
     for (const [m, btn] of this.motionBtns) {
       btn.setAttribute("aria-pressed", String(m === s.focusMotion));
     }
+    for (const [sp, btn] of this.speedBtns) {
+      btn.setAttribute("aria-pressed", String(sp === s.scrollSpeed));
+    }
+    this.speedRow.hidden = s.focusMotion === "still";
     this.motionPreview.dataset.motionPreview = s.focusMotion;
+    this.motionPreview.dataset.motionSpeed = s.scrollSpeed;
     this.motionDesc.textContent =
       s.focusMotion === "still"
         ? t("Zero scrolling motion — the page stays still while only the highlight moves.", "بلا حركة تمرير — تبقى الصفحة ثابتة ويتحرك التظليل فقط.")
-        : t("Slow, bounce-free teleprompter glide between lines and pages.", "تمرير ناعم ومستمر دون اهتزاز بين الأسطر والصفحات.");
+        : s.focusMotion === "soft"
+          ? t("Continuous, ultra-soft teleprompter glide that drifts steadily with your pace.", "تمرير ناعم ومستمر ينساب ببطء مع وتيرة تلاوتك دون قفز.")
+          : t("Smooth, speed-capped glide from one line to the next when you finish a line.", "انزلاق هادئ ومتزن من سطر إلى آخر عند الانتقال.");
 
     // Settings: theme & night palette
     for (const [m, btn] of this.themeBtns) {

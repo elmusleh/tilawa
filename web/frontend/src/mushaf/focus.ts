@@ -1,7 +1,7 @@
 /**
- * Pure geometry, camera math, and motion-safe line controller for the mushaf's reading focus mode.
+ * Pure geometry, camera math, and motion-safe teleprompter controller for the mushaf's reading focus mode.
  * Kept DOM- and WebGL-free so every edge case (opening pages, continuous vertical page flow,
- * text-fill border cropping, critically-damped gentle scroll, and stationary still mode) can be
+ * text-fill border cropping, velocity-capped Soft scroll, Gentle scroll, and Still mode) can be
  * verified deterministically in unit tests.
  */
 
@@ -14,17 +14,28 @@ export const MIN_ZOOM = 0.5;
 export const MAX_ZOOM = 2.5;
 
 /**
- * Two motion-sickness-safe reading movement styles:
- * - `gentle`: critically-damped teleprompter scroll (continuous velocity, zero bounce, zero sudden jerks).
- * - `still`: stationary page — only the active-line highlight moves; the page shifts only when a line leaves the window.
+ * Three motion-sickness-safe reading movement styles:
+ * - `soft`: true teleprompter scroll — slow, velocity-capped continuous glide that tracks reading pace across each line.
+ * - `gentle`: smooth, bounce-free, velocity-capped slide between lines when you reach the next line.
+ * - `still`: stationary page — zero scroll motion; only the active-line highlight moves.
  */
-export const FOCUS_MOTION_MODES = ["gentle", "still"] as const;
+export const FOCUS_MOTION_MODES = ["soft", "gentle", "still"] as const;
 export type FocusMotionMode = (typeof FOCUS_MOTION_MODES)[number];
+
+export const SCROLL_SPEEDS = ["slow", "medium", "fast"] as const;
+export type ScrollSpeed = (typeof SCROLL_SPEEDS)[number];
 
 /** Maps current or legacy saved movement-style names onto a valid FocusMotionMode. */
 export function normalizeFocusMotionMode(raw: string | null | undefined): FocusMotionMode {
   if (raw === "still" || raw === "jump" || raw === "quick") return "still";
-  return "gentle";
+  if (raw === "soft" || raw === "flow" || raw === "scroll") return "soft";
+  if (raw === "gentle" || raw === "glide") return "gentle";
+  return "soft";
+}
+
+export function normalizeScrollSpeed(raw: string | null | undefined): ScrollSpeed {
+  if (raw === "slow" || raw === "medium" || raw === "fast") return raw;
+  return "medium";
 }
 
 /** Cycles through focus movement styles. */
@@ -56,21 +67,102 @@ interface SpringScalar {
 }
 
 /**
- * Exact analytical critically-damped spring step.
- * Guarantees smooth C1 velocity continuity across changing targets with zero overshoot and zero sudden snaps.
+ * Exact analytical critically-damped spring with an optional max-velocity cap.
+ * Guarantees smooth C1 velocity continuity across changing targets, zero overshoot, and zero sudden lunges
+ * even on multi-line skips.
  */
-function stepCriticallyDamped(s: SpringScalar, target: number, dtSec: number, omega: number): SpringScalar {
+function stepCriticallyDamped(
+  s: SpringScalar,
+  target: number,
+  dtSec: number,
+  omega: number,
+  maxVel?: number,
+): SpringScalar {
   if (dtSec <= 0) return s;
   const x = s.pos - target;
   const exp = Math.exp(-omega * dtSec);
   const a = x;
   const b = s.vel + omega * x;
-  const nextPos = target + (a + b * dtSec) * exp;
-  const nextVel = (b - omega * (a + b * dtSec)) * exp;
+  let nextPos = target + (a + b * dtSec) * exp;
+  let nextVel = (b - omega * (a + b * dtSec)) * exp;
+
+  if (maxVel !== undefined && maxVel > 0) {
+    const maxStep = maxVel * dtSec;
+    const delta = nextPos - s.pos;
+    if (Math.abs(delta) > maxStep) {
+      nextPos = s.pos + Math.sign(delta) * maxStep;
+      nextVel = Math.sign(delta) * maxVel;
+    } else if (Math.abs(nextVel) > maxVel) {
+      nextVel = Math.sign(nextVel) * maxVel;
+    }
+  }
+
   return { pos: nextPos, vel: nextVel };
 }
 
-const GENTLE_OMEGA = 4.4; // smooth ~0.9s critically-damped settle
+/** Spring frequency (rad/s) and max cruise speed (UV/sec) per mode & user speed setting. */
+const MOTION_TUNING: Record<"soft" | "gentle", Record<ScrollSpeed, { omega: number; maxUvPerSec: number }>> = {
+  soft: {
+    slow: { omega: 1.35, maxUvPerSec: 0.055 },
+    medium: { omega: 2.0, maxUvPerSec: 0.085 },
+    fast: { omega: 2.9, maxUvPerSec: 0.13 },
+  },
+  gentle: {
+    slow: { omega: 1.9, maxUvPerSec: 0.095 },
+    medium: { omega: 2.7, maxUvPerSec: 0.145 },
+    fast: { omega: 3.8, maxUvPerSec: 0.22 },
+  },
+};
+
+/**
+ * Estimates a smooth, jitter-free progress value in [0, 1] across the current line for Soft scroll.
+ * Instead of stair-stepping abruptly on each word event, it filters detected word progress gently so
+ * the teleprompter drifts steadily without twitching backward or lunging forward.
+ */
+export class SoftScrollPacer {
+  private progress = 0;
+  private page = 0;
+  private line = -1;
+
+  reset() {
+    this.progress = 0;
+    this.page = 0;
+    this.line = -1;
+  }
+
+  step(page: number, lineIndex: number, rawWordProgress: number, dtMs: number, active: boolean): number {
+    if (!active) {
+      this.page = page;
+      this.line = lineIndex;
+      this.progress = 0;
+      return 0;
+    }
+    if (this.page !== page || this.line !== lineIndex) {
+      this.page = page;
+      this.line = lineIndex;
+      this.progress = clamp(rawWordProgress, 0, 1);
+      return this.progress;
+    }
+    const target = clamp(rawWordProgress, 0, 1);
+    const dtSec = Math.max(0, dtMs) / 1000;
+    // Only drift smoothly toward target (~1.4s time constant) so discrete word ticks become a silky continuous glide.
+    const k = 1 - Math.exp(-dtSec / 1.4);
+    this.progress += (target - this.progress) * k;
+    return this.progress;
+  }
+}
+
+/**
+ * Returns the reciter's normalized word position [0, 1] along `lineIndex`.
+ */
+export function lineWordProgress(lay: Layout | null, lineIndex: number, wordKey: string | null): number {
+  if (!lay || !wordKey) return 0;
+  const line = lay.lines[lineIndex];
+  if (!line || line.words.length <= 1) return 0;
+  const idx = line.words.findIndex((w) => w.k === wordKey);
+  if (idx < 0) return 0;
+  return clamp(idx / (line.words.length - 1), 0, 1);
+}
 
 /**
  * Dedicated motion-safe line-to-line controller, independent of zoom/tilt camera smoothing.
@@ -92,7 +184,7 @@ export class FocusMotionController {
 
   /**
    * Shifts internal positions seamlessly when moving from page `p` to `p + dir` in continuous vertical flow,
-   * so there is zero jump or velocity break across the page boundary.
+   * preserving velocity with zero jump across the page boundary.
    */
   shiftPage(newPage: number, deltaUv: number, deltaWorldY: number) {
     this.page = newPage;
@@ -108,11 +200,23 @@ export class FocusMotionController {
     dtMs: number,
     mode: FocusMotionMode,
     reducedMotion: boolean,
+    speed: ScrollSpeed = "medium",
+    pageWorldHeight = 600,
   ): { state: FocusVisualState; moving: boolean } {
     const safeDtSec = Math.max(0, dtMs) / 1000;
 
     // First frame, non-contiguous page jump, Still mode, or reduced-motion: settle immediately with zero scroll motion.
-    if (!this.top || !this.bot || !this.feather || !this.lineMid || !this.lineHalf || !this.ty || this.page !== page || mode === "still" || reducedMotion) {
+    if (
+      !this.top ||
+      !this.bot ||
+      !this.feather ||
+      !this.lineMid ||
+      !this.lineHalf ||
+      !this.ty ||
+      this.page !== page ||
+      mode === "still" ||
+      reducedMotion
+    ) {
       this.page = page;
       this.top = { pos: nextTarget.top, vel: 0 };
       this.bot = { pos: nextTarget.bot, vel: 0 };
@@ -123,12 +227,16 @@ export class FocusMotionController {
       return { state: { ...nextTarget }, moving: false };
     }
 
-    this.top = stepCriticallyDamped(this.top, nextTarget.top, safeDtSec, GENTLE_OMEGA);
-    this.bot = stepCriticallyDamped(this.bot, nextTarget.bot, safeDtSec, GENTLE_OMEGA);
-    this.feather = stepCriticallyDamped(this.feather, nextTarget.feather, safeDtSec, GENTLE_OMEGA);
-    this.lineMid = stepCriticallyDamped(this.lineMid, nextTarget.lineMid, safeDtSec, GENTLE_OMEGA * 1.25);
-    this.lineHalf = stepCriticallyDamped(this.lineHalf, nextTarget.lineHalf, safeDtSec, GENTLE_OMEGA);
-    this.ty = stepCriticallyDamped(this.ty, nextTarget.ty, safeDtSec, GENTLE_OMEGA);
+    const tune = MOTION_TUNING[mode][speed];
+    const maxUv = tune.maxUvPerSec;
+    const maxWorldY = tune.maxUvPerSec * Math.max(200, pageWorldHeight);
+
+    this.top = stepCriticallyDamped(this.top, nextTarget.top, safeDtSec, tune.omega, maxUv);
+    this.bot = stepCriticallyDamped(this.bot, nextTarget.bot, safeDtSec, tune.omega, maxUv);
+    this.feather = stepCriticallyDamped(this.feather, nextTarget.feather, safeDtSec, tune.omega);
+    this.lineMid = stepCriticallyDamped(this.lineMid, nextTarget.lineMid, safeDtSec, tune.omega * 1.35, maxUv * 1.5);
+    this.lineHalf = stepCriticallyDamped(this.lineHalf, nextTarget.lineHalf, safeDtSec, tune.omega);
+    this.ty = stepCriticallyDamped(this.ty, nextTarget.ty, safeDtSec, tune.omega, maxWorldY);
 
     const dist = Math.max(
       Math.abs(this.top.pos - nextTarget.top),
@@ -136,12 +244,12 @@ export class FocusMotionController {
       Math.abs(this.lineMid.pos - nextTarget.lineMid),
       Math.abs(this.ty.pos - nextTarget.ty) / 1000,
     );
-    const speed = Math.max(
+    const velMag = Math.max(
       Math.abs(this.top.vel),
       Math.abs(this.bot.vel),
       Math.abs(this.ty.vel) / 1000,
     );
-    const moving = dist > 0.0004 || speed > 0.001;
+    const moving = dist > 0.00035 || velMag > 0.0008;
     if (!moving) {
       this.top = { pos: nextTarget.top, vel: 0 };
       this.bot = { pos: nextTarget.bot, vel: 0 };
@@ -286,9 +394,10 @@ export function findLineIndex(
 
 /**
  * Computes the focus window in page units and UVs.
- * When `continuousPages` is true (default in Focus mode for non-opening pages), the window stays centered on
- * the current line even at the top or bottom of a page, allowing the stacked previous/next page's lines to
- * appear seamlessly above or below.
+ * - When `continuousPages` is true, the window stays centered on the active line even at page edges so the
+ *   stacked previous/next page's lines appear seamlessly above or below.
+ * - Optional `softProgress` in [0, 1] gently drifts the window center forward by up to 0.78 line pitches as
+ *   you recite across the line in Soft scroll mode, creating a continuous teleprompter glide.
  */
 export function computeFocusBand(
   lay: Layout | null,
@@ -296,6 +405,7 @@ export function computeFocusBand(
   visibleLines: number = 3,
   lookAhead = false,
   continuousPages = false,
+  softProgress = 0,
 ): FocusBand {
   const opening = lay?.opening ?? false;
   const slot = opening ? (1110 - 470) / 8 : (1328 - 142) / 15;
@@ -333,13 +443,13 @@ export function computeFocusBand(
   const curMid = lineMid(i);
   const feather = pitch * 0.78;
   const lineHalf = pitch * 0.46;
+  const driftOffset = clamp(softProgress, 0, 1) * pitch * 0.78;
 
-  // Continuous vertical page stack (PDF-style): keep the window centered on the active line so the
-  // previous page's ending or next page's opening is visible right across the page boundary.
   if (continuousPages && !opening && !lookAhead) {
     const halfSpan = (Math.max(1, want) * 0.5 - 0.06) * pitch;
-    const top = curMid - halfSpan;
-    const bot = curMid + halfSpan;
+    const windowCenter = curMid + driftOffset;
+    const top = windowCenter - halfSpan;
+    const bot = windowCenter + halfSpan;
     return {
       lineIndex: i,
       curMid,
@@ -363,8 +473,12 @@ export function computeFocusBand(
 
   const topPad = topIdx === 0 ? 0.48 : 0.42;
   const botPad = botIdx === n - 1 ? 0.48 : 0.44;
-  const top = Math.max(0, lineMid(topIdx) - pitch * topPad);
-  const bot = Math.min(PH, lineMid(botIdx) + pitch * botPad);
+  let top = Math.max(0, lineMid(topIdx) - pitch * topPad);
+  let bot = Math.min(PH, lineMid(botIdx) + pitch * botPad);
+  if (driftOffset > 0 && botIdx < n - 1) {
+    top = Math.min(PH - pitch, top + driftOffset);
+    bot = Math.min(PH, bot + driftOffset);
+  }
 
   return {
     lineIndex: i,
@@ -390,35 +504,20 @@ export interface FocusCameraInput {
   side: "r" | "l";
   band: FocusBand;
   userZoom: number;
-  /** Optional scale applied after fitting; below 1 leaves more breathing room around the page. */
   pageScale?: number;
-  /** Fit the clear reading band and text block, cropping decorative frame borders and outer white space. */
   textOnly?: boolean;
-  /** Current recited word (ignored for horizontal panning so zoom stays anchored to the page). */
   word?: Word | null;
-  /** Optional manual horizontal pan offset in world units (when user drags horizontally while zoomed). */
   manualPanX?: number;
 }
 
 export interface FocusCameraResult {
-  /** Base 100% zoom that fits the visible band cleanly in the stage. */
   baseZoom: number;
-  /** Final camera zoom (baseZoom * userZoom * pageScale). */
   zoom: number;
-  /** Camera world X target (anchored to page center + user manualPanX). */
   tx: number;
-  /** Camera world Y target (centers visible line window vertically). */
   ty: number;
-  /** Maximum horizontal pan range (world units) beyond page center when zoomed past page width. */
   maxPanX: number;
 }
 
-/**
- * Computes camera zoom and position for focus mode.
- * With `textOnly` (default), fits the Quran text block width (77.6% of page width) so decorative borders
- * and empty side margins are cropped cleanly to maximize readable text.
- * Zoom is always anchored to the page center (never auto-panning to the spoken word).
- */
 export function computeFocusCamera(input: FocusCameraInput): FocusCameraResult {
   const { W, H, pw, ph, side, band } = input;
   const userZoom = clamp(input.userZoom, MIN_ZOOM, MAX_ZOOM);
@@ -450,7 +549,6 @@ export function computeFocusCamera(input: FocusCameraInput): FocusCameraResult {
   return { baseZoom, zoom, tx, ty, maxPanX };
 }
 
-/** Steps userZoom to the next/previous discrete stop. */
 export function stepZoomLevel(current: number, dir: 1 | -1): number {
   const eps = 0.015;
   if (dir > 0) {
@@ -463,10 +561,6 @@ export function stepZoomLevel(current: number, dir: 1 | -1): number {
   return MIN_ZOOM;
 }
 
-/**
- * Computes the page canvas texture scale (`pixels per page unit`) needed for razor-sharp typography
- * at the active zoom level, bounded by GPU MAX_TEXTURE_SIZE and memory limits.
- */
 export function computeTextureScale(
   pw: number,
   dpr: number,

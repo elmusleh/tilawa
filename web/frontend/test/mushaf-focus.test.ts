@@ -14,11 +14,15 @@ const {
   focusVisibleLines,
   findLineIndex,
   hasUpcomingSurah,
+  lineWordProgress,
   MAX_ZOOM,
   MIN_ZOOM,
   normalizeFocusMotionMode,
+  normalizeScrollSpeed,
   normalizeVisibleLines,
   pageStackStepUv,
+  SCROLL_SPEEDS,
+  SoftScrollPacer,
   stepVisibleLines,
   stepFocusMotionMode,
   stepZoomLevel,
@@ -54,14 +58,19 @@ function makeLayout(page: number, opening = false): Layout {
 }
 
 describe("3-line focus band", () => {
-  test("offers motion-safe gentle scroll and still modes, migrates legacy values, and supports seamless page shifts", () => {
-    expect(FOCUS_MOTION_MODES).toEqual(["gentle", "still"]);
+  test("offers soft scroll, gentle, and still modes with speed capping, pace smoothing, and seamless page shifts", () => {
+    expect(FOCUS_MOTION_MODES).toEqual(["soft", "gentle", "still"]);
+    expect(SCROLL_SPEEDS).toEqual(["slow", "medium", "fast"]);
+    expect(stepFocusMotionMode("soft")).toBe("gentle");
     expect(stepFocusMotionMode("gentle")).toBe("still");
-    expect(stepFocusMotionMode("still")).toBe("gentle");
+    expect(stepFocusMotionMode("still")).toBe("soft");
     expect(normalizeFocusMotionMode("quick")).toBe("still");
     expect(normalizeFocusMotionMode("jump")).toBe("still");
     expect(normalizeFocusMotionMode("glide")).toBe("gentle");
-    expect(normalizeFocusMotionMode("flow")).toBe("gentle");
+    expect(normalizeFocusMotionMode("flow")).toBe("soft");
+    expect(normalizeFocusMotionMode("scroll")).toBe("soft");
+    expect(normalizeScrollSpeed("slow")).toBe("slow");
+    expect(normalizeScrollSpeed("unknown")).toBe("medium");
 
     const start = { top: 0.1, bot: 0.3, feather: 0.04, lineMid: 0.2, lineHalf: 0.025, ty: 100 };
     const next = { top: 0.2, bot: 0.4, feather: 0.04, lineMid: 0.3, lineHalf: 0.025, ty: 0 };
@@ -73,41 +82,61 @@ describe("3-line focus band", () => {
     expect(stillRes.moving).toBe(false);
     expect(stillRes.state.ty).toBe(0);
 
-    // Gentle: critically-damped smooth glide with zero overshoot.
-    const gentleCtrl = new FocusMotionController();
-    gentleCtrl.step(10, start, 16, "gentle", false);
-    let prevY = 100;
-    for (let step = 0; step < 40; step++) {
-      const r = gentleCtrl.step(10, next, 32, "gentle", false);
-      expect(r.state.ty).toBeLessThanOrEqual(prevY + 1e-6);
-      expect(r.state.ty).toBeGreaterThanOrEqual(-1e-6); // zero overshoot!
-      prevY = r.state.ty;
+    // Soft scroll (slow) is noticeably gentler and slower than Gentle (fast), with zero overshoot.
+    const softSlow = new FocusMotionController();
+    const gentleFast = new FocusMotionController();
+    softSlow.step(10, start, 16, "soft", false, "slow", 600);
+    gentleFast.step(10, start, 16, "gentle", false, "fast", 600);
+    let prevSoftY = 100;
+    for (let step = 0; step < 15; step++) {
+      const rSoft = softSlow.step(10, next, 32, "soft", false, "slow", 600);
+      const rFast = gentleFast.step(10, next, 32, "gentle", false, "fast", 600);
+      expect(rSoft.state.ty).toBeLessThanOrEqual(prevSoftY + 1e-6);
+      expect(rSoft.state.ty).toBeGreaterThanOrEqual(-1e-6);
+      if (step >= 3) expect(rSoft.state.ty).toBeGreaterThan(rFast.state.ty);
+      prevSoftY = rSoft.state.ty;
     }
-    expect(prevY).toBeLessThan(5);
+
+    // SoftScrollPacer smooths discrete word ticks into a gradual continuous drift.
+    const pacer = new SoftScrollPacer();
+    const p0 = pacer.step(10, 5, 0, 16, true);
+    const p1 = pacer.step(10, 5, 1, 200, true);
+    expect(p0).toBe(0);
+    expect(p1).toBeGreaterThan(0.05);
+    expect(p1).toBeLessThan(0.3);
 
     // Seamless page boundary shift preserves position cleanly across pages.
     const shiftCtrl = new FocusMotionController();
-    shiftCtrl.step(10, { ...start, top: 0.8, bot: 1.0, lineMid: 0.9, ty: -200 }, 16, "gentle", false);
+    shiftCtrl.step(10, { ...start, top: 0.8, bot: 1.0, lineMid: 0.9, ty: -200 }, 16, "soft", false, "medium", 500);
     const stepUv = pageStackStepUv(true);
     shiftCtrl.shiftPage(11, -stepUv, stepUv * 500);
-    const afterShift = shiftCtrl.step(11, { ...start, top: 0.05, bot: 0.25, lineMid: 0.15, ty: 200 }, 16, "gentle", false);
+    const afterShift = shiftCtrl.step(11, { ...start, top: 0.05, bot: 0.25, lineMid: 0.15, ty: 200 }, 16, "soft", false, "medium", 500);
     expect(afterShift.moving).toBe(true);
     expect(afterShift.state.lineMid).toBeLessThan(0.2);
 
     // Reduced motion always settles immediately.
     const reducedCtrl = new FocusMotionController();
-    reducedCtrl.step(10, start, 16, "gentle", true);
-    const reducedRes = reducedCtrl.step(10, next, 16, "gentle", true);
+    reducedCtrl.step(10, start, 16, "soft", true);
+    const reducedRes = reducedCtrl.step(10, next, 16, "soft", true);
     expect(reducedRes.moving).toBe(false);
     expect(reducedRes.state.ty).toBe(0);
   });
 
-  test("continuous page mode keeps the band centered on edge lines so adjacent pages peek into view", () => {
+  test("continuous page mode and softProgress drift the focus band smoothly across lines and page edges", () => {
     const lay = makeLayout(10);
+    expect(lineWordProgress(lay, 5, "2:6:0")).toBe(0);
+    expect(lineWordProgress(lay, 5, "2:6:1")).toBeCloseTo(0.5, 4);
+    expect(lineWordProgress(lay, 5, "2:6:2")).toBe(1);
+
+    const base = computeFocusBand(lay, 5, 5, false, true, 0);
+    const drifted = computeFocusBand(lay, 5, 5, false, true, 0.8);
+    expect(drifted.top).toBeGreaterThan(base.top);
+    expect(drifted.bot).toBeGreaterThan(base.bot);
+
     const lastLine = computeFocusBand(lay, 14, 5, false, true);
-    expect(lastLine.uvBot).toBeGreaterThan(1); // reveals lines of page 11 below!
+    expect(lastLine.uvBot).toBeGreaterThan(1);
     const firstLine = computeFocusBand(lay, 0, 5, false, true);
-    expect(firstLine.uvTop).toBeLessThan(0.05); // reveals lines of page 9 above!
+    expect(firstLine.uvTop).toBeLessThan(0.05);
   });
 
   test("frames strictly 1 line before, the current line, and 1 line after on a 15-line page", () => {

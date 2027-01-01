@@ -3,6 +3,9 @@
 ## Unreleased
 
 ### Added
+- **True Soft scroll teleprompter animation & Scroll speed control (`web/frontend`)**:
+  - Restored **Soft scroll** alongside **Gentle** and **Still** in Settings, backed by a double-smoothed `SoftScrollPacer` and a velocity-capped critically-damped spring so lines glide continuously at a calm cruise speed with zero lunge or bounce.
+  - Added a **Scroll speed** selector (`Slow` / `Medium` / `Fast`) in Settings that tunes both Soft scroll and Gentle scroll and updates the live animation preview.
 - **Fullscreen auto-hide, localized location bar, text-fill cropping, continuous PDF-style page flow, and motion-safe jump protection (`web/frontend`)**:
   - Always hide "Worth a second look" cards (`#notes-wrap`, `#summary`, `.mushaf-summary-pill`) in fullscreen presentation mode so mistake cards never block the Quran text.
   - Localized the bottom Surah · Page · Juz bar to match English or Arabic, enlarged and bolded the page/juz numbers for distance readability, and added a brief `+N` / `−N` page-change delta badge.
